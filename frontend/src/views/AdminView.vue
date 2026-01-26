@@ -1,0 +1,945 @@
+<template>
+  <div class="admin-view">
+    <div class="container">
+      <header class="admin-header">
+        <h1>Administration</h1>
+        <div class="header-actions">
+          <button @click="router.push('/dashboard')" class="btn-secondary">Tillbaka</button>
+          <button @click="handleLogout" class="btn-secondary">Logga ut</button>
+        </div>
+      </header>
+
+      <div class="admin-tabs">
+        <button 
+          v-for="tab in tabs" 
+          :key="tab.id"
+          @click="activeTab = tab.id"
+          :class="['tab-button', { active: activeTab === tab.id }]"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+
+      <div class="search-box">
+        <input 
+          v-model="searchTerm" 
+          type="text" 
+          placeholder="Sök på namn, telefon eller e-post..."
+          class="search-input"
+        />
+        <button v-if="searchTerm" @click="searchTerm = ''" class="clear-search">✕</button>
+      </div>
+
+      <!-- Användare -->
+      <div v-if="activeTab === 'users'" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h2>Användare</h2>
+            <button @click="showAddUserModal = true" class="btn-primary">Lägg till användare</button>
+          </div>
+
+          <div v-if="usersLoading" class="loading">Laddar...</div>
+          <p v-else-if="filteredUsers.length === 0" class="empty-message">Inga användare hittades</p>
+          <div v-else class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Namn</th>
+                <th>Telefon</th>
+                <th>E-post</th>
+                <th>Park/Kö</th>
+                <th>Åtgärder</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in filteredUsers" :key="user.id" :class="{ 'admin-row': user.is_superuser || user.is_admin }">
+                <td>{{ user.display_name || '-' }}</td>
+                <td>{{ formatPhone(user.phone) }}</td>
+                <td>{{ user.email && user.email !== '-' ? user.email : '-' }}</td>
+                <td>{{ getParkingOrQueue(user) }}</td>
+                <td>
+                  <button @click="editUser(user)" class="btn-small btn-secondary">Redigera</button>
+                  <button 
+                    v-if="!user.is_superuser" 
+                    @click="deleteUser(user.id)" 
+                    class="btn-small btn-danger"
+                  >
+                    Ta bort
+                  </button>
+                  <button 
+                    v-if="authStore.isSuperuser && !user.is_superuser && !user.is_admin" 
+                    @click="makeAdmin(user.id)" 
+                    class="btn-small btn-primary"
+                  >
+                    Utse admin
+                  </button>
+                  <button 
+                    v-if="authStore.isSuperuser && user.is_admin && !user.is_superuser" 
+                    @click="removeAdmin(user.id)" 
+                    class="btn-small btn-warning"
+                  >
+                    Ta bort admin
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Parkeringsplatser -->
+      <div v-if="activeTab === 'parking'" class="tab-content">
+        <div class="card">
+          <h2>Parkeringsplatser</h2>
+          <div v-if="spotsLoading" class="loading">Laddar...</div>
+          <div v-else class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Plats</th>
+                <th>Typ</th>
+                <th>Status</th>
+                <th>Hyresgäst</th>
+                <th>Åtgärd</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="spot in filteredSpots" :key="spot.id">
+                <td>{{ spot.spot_number }}</td>
+                <td>{{ spot.type }}</td>
+                <td>
+                  <span :class="['badge', spot.status === 'occupied' ? 'badge-warning' : 'badge-success']">
+                    {{ spot.status === 'occupied' ? 'Uthyrd' : 'Ledig' }}
+                  </span>
+                </td>
+                <td>{{ spot.display_name || (spot.renter_phone && spot.renter_phone !== 'Ledig' ? spot.renter_phone : '-') }}</td>
+                <td>
+                  <button 
+                    v-if="spot.status === 'occupied'"
+                    @click="releaseSpot(spot.id)"
+                    class="btn-small btn-danger"
+                  >
+                    Frigör
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kö -->
+      <div v-if="activeTab === 'queue'" class="tab-content">
+        <div class="card">
+          <h2>Kö för Carport</h2>
+          <div v-if="queueLoading" class="loading">Laddar...</div>
+          <div v-else class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Köplats</th>
+                <th>Namn</th>
+                <th>Telefon</th>
+                <th>Kö sedan</th>
+                <th>Erbjudande</th>
+                <th v-if="authStore.isSuperuser">Åtgärder</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(entry, index) in carportQueue" :key="entry.id">
+                <td><strong>{{ index + 1 }}</strong></td>
+                <td>{{ entry.display_name || '-' }}</td>
+                <td>{{ entry.phone }}</td>
+                <td>{{ entry.joined_at ? new Date(entry.joined_at).toLocaleDateString('sv-SE') : '-' }}</td>
+                <td>
+                  <span v-if="entry.offer_sent_at" class="badge badge-warning">
+                    Skickat {{ new Date(entry.offer_sent_at).toLocaleDateString('sv-SE') }}
+                  </span>
+                  <span v-else class="badge">Väntar</span>
+                </td>
+                <td v-if="authStore.isSuperuser">
+                  <button @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
+                  <button @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+          <p v-if="carportQueue.length === 0" class="empty-message">Ingen i kön</p>
+        </div>
+
+        <div class="card">
+          <h2>Kö för Motorvärmare</h2>
+          <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Köplats</th>
+                <th>Namn</th>
+                <th>Telefon</th>
+                <th>Kö sedan</th>
+                <th>Erbjudande</th>
+                <th v-if="authStore.isSuperuser">Åtgärder</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(entry, index) in motorvarmareQueue" :key="entry.id">
+                <td><strong>{{ index + 1 }}</strong></td>
+                <td>{{ entry.display_name || '-' }}</td>
+                <td>{{ entry.phone }}</td>
+                <td>{{ entry.joined_at ? new Date(entry.joined_at).toLocaleDateString('sv-SE') : '-' }}</td>
+                <td>
+                  <span v-if="entry.offer_sent_at" class="badge badge-warning">
+                    Skickat {{ new Date(entry.offer_sent_at).toLocaleDateString('sv-SE') }}
+                  </span>
+                  <span v-else class="badge">Väntar</span>
+                </td>
+                <td v-if="authStore.isSuperuser">
+                  <button @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
+                  <button @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+          <p v-if="motorvarmareQueue.length === 0" class="empty-message">Ingen i kön</p>
+        </div>
+      </div>
+
+      <!-- Audit Log -->
+      <div v-if="activeTab === 'audit'" class="tab-content">
+        <div class="card">
+          <h2>Ändringslogg</h2>
+          <div v-if="auditLoading" class="loading">Laddar...</div>
+          <div v-else class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Datum</th>
+                <th>Användare</th>
+                <th>Åtgärd</th>
+                <th>Entitet</th>
+                <th>Detaljer</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="log in filteredAuditLogs" :key="log.id">
+                <td>{{ new Date(log.created_at).toLocaleString('sv-SE') }}</td>
+                <td>{{ log.display_name || log.phone || '-' }}</td>
+                <td>{{ log.action }}</td>
+                <td>{{ log.entity_type }}</td>
+                <td>
+                  <button @click="showLogDetails(log)" class="btn-small btn-secondary">Visa</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modals -->
+      <div v-if="showAddUserModal" class="modal" @click.self="showAddUserModal = false">
+        <div class="modal-content">
+          <h2>Lägg till användare</h2>
+          <div class="form-group">
+            <label>Namn</label>
+            <input v-model="newUser.display_name" type="text" placeholder="Förnamn Efternamn" />
+          </div>
+          <div class="form-group">
+            <label>Telefonnummer</label>
+            <input v-model="newUser.phone" type="tel" placeholder="0701234567" />
+          </div>
+          <div class="form-group">
+            <label>E-post (valfritt)</label>
+            <input v-model="newUser.email" type="email" placeholder="namn@example.com" />
+          </div>
+          <div class="modal-actions">
+            <button @click="addUser" class="btn-primary">Lägg till</button>
+            <button @click="showAddUserModal = false" class="btn-secondary">Avbryt</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Redigera användare modal -->
+      <div v-if="showEditUserModal" class="modal" @click.self="showEditUserModal = false">
+        <div class="modal-content">
+          <h2>Redigera användare</h2>
+          <div class="form-group">
+            <label>Namn</label>
+            <input v-model="editingUser.display_name" type="text" placeholder="Förnamn Efternamn" />
+          </div>
+          <div class="form-group">
+            <label>Telefonnummer</label>
+            <input v-model="editingUser.phone" type="tel" placeholder="0701234567" />
+          </div>
+          <div class="form-group">
+            <label>E-post</label>
+            <input v-model="editingUser.email" type="email" placeholder="namn@example.com" />
+          </div>
+          <div class="modal-actions">
+            <button @click="saveUser" class="btn-primary">Spara</button>
+            <button @click="showEditUserModal = false" class="btn-secondary">Avbryt</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Redigera köplats modal -->
+      <div v-if="showEditQueueModal" class="modal" @click.self="showEditQueueModal = false">
+        <div class="modal-content">
+          <h2>Redigera köplats</h2>
+          <div class="form-group">
+            <label>Person</label>
+            <input :value="editingQueue?.display_name || editingQueue?.phone" type="text" disabled />
+          </div>
+          <div class="form-group">
+            <label>Kötyp</label>
+            <select v-model="editingQueue.queue_type">
+              <option value="Carport">Carport</option>
+              <option value="Motorvärmare">Motorvärmare</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Kö sedan (datum)</label>
+            <input v-model="editingQueue.joined_at_date" type="date" />
+          </div>
+          <div class="modal-actions">
+            <button @click="saveQueueEntry" class="btn-primary">Spara</button>
+            <button @click="showEditQueueModal = false" class="btn-secondary">Avbryt</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import api from '../api/axios'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const activeTab = ref('users')
+const tabs = [
+  { id: 'users', label: 'Användare' },
+  { id: 'parking', label: 'Parkeringsplatser' },
+  { id: 'queue', label: 'Kö' },
+  { id: 'audit', label: 'Ändringslogg' }
+]
+
+const users = ref([])
+const spots = ref([])
+const queueEntries = ref([])
+const auditLogs = ref([])
+const searchTerm = ref('')
+
+// Sökfilter för användare
+const filteredUsers = computed(() => {
+  if (!searchTerm.value) return users.value
+  const term = searchTerm.value.toLowerCase()
+  return users.value.filter(u => 
+    (u.display_name && u.display_name.toLowerCase().includes(term)) ||
+    (u.phone && u.phone.toString().includes(term)) ||
+    (u.phone && formatPhone(u.phone).includes(term)) ||
+    (u.email && u.email.toLowerCase().includes(term))
+  )
+})
+
+// Sökfilter för parkeringsplatser
+const filteredSpots = computed(() => {
+  if (!searchTerm.value) return spots.value
+  const term = searchTerm.value.toLowerCase()
+  return spots.value.filter(s => 
+    (s.display_name && s.display_name.toLowerCase().includes(term)) ||
+    (s.renter_phone && s.renter_phone.toString().includes(term)) ||
+    (s.spot_number && s.spot_number.toString().includes(term))
+  )
+})
+
+// Separera köerna per typ med sökfilter
+const carportQueue = computed(() => {
+  let queue = queueEntries.value.filter(e => e.queue_type === 'Carport' || e.spot_type === 'Carport')
+  if (searchTerm.value) {
+    const term = searchTerm.value.toLowerCase()
+    queue = queue.filter(e => 
+      (e.display_name && e.display_name.toLowerCase().includes(term)) ||
+      (e.phone && e.phone.toString().includes(term))
+    )
+  }
+  return queue
+})
+
+const motorvarmareQueue = computed(() => {
+  let queue = queueEntries.value.filter(e => e.queue_type === 'Motorvärmare' || e.spot_type === 'Motorvärmare')
+  if (searchTerm.value) {
+    const term = searchTerm.value.toLowerCase()
+    queue = queue.filter(e => 
+      (e.display_name && e.display_name.toLowerCase().includes(term)) ||
+      (e.phone && e.phone.toString().includes(term))
+    )
+  }
+  return queue
+})
+
+// Sökfilter för audit log
+const filteredAuditLogs = computed(() => {
+  if (!searchTerm.value) return auditLogs.value
+  const term = searchTerm.value.toLowerCase()
+  return auditLogs.value.filter(l => 
+    (l.display_name && l.display_name.toLowerCase().includes(term)) ||
+    (l.phone && l.phone.toString().includes(term)) ||
+    (l.action && l.action.toLowerCase().includes(term))
+  )
+})
+
+const usersLoading = ref(false)
+const spotsLoading = ref(false)
+const queueLoading = ref(false)
+const auditLoading = ref(false)
+
+const showAddUserModal = ref(false)
+const newUser = ref({ phone: '', email: '', display_name: '' })
+
+onMounted(() => {
+  fetchUsers()
+  fetchSpots()
+  fetchQueue()
+  fetchAuditLog()
+})
+
+const fetchUsers = async () => {
+  usersLoading.value = true
+  try {
+    const res = await api.get('/admin/users')
+    console.log('Users response:', res.data)
+    users.value = res.data.users || []
+  } catch (error) {
+    console.error('Error fetching users:', error)
+    alert('Kunde inte hämta användare: ' + (error.response?.data?.error || error.message))
+  }
+  usersLoading.value = false
+}
+
+const fetchSpots = async () => {
+  spotsLoading.value = true
+  try {
+    const res = await api.get('/parking/spots')
+    spots.value = res.data.spots
+  } catch (error) {
+    console.error('Error fetching spots:', error)
+  }
+  spotsLoading.value = false
+}
+
+const fetchQueue = async () => {
+  queueLoading.value = true
+  try {
+    const res = await api.get('/queue/all')
+    queueEntries.value = res.data.queueEntries || []
+  } catch (error) {
+    console.error('Error fetching queue:', error)
+  }
+  queueLoading.value = false
+}
+
+const fetchAuditLog = async () => {
+  auditLoading.value = true
+  try {
+    const res = await api.get('/admin/audit-log')
+    auditLogs.value = res.data.logs || []
+  } catch (error) {
+    console.error('Error fetching audit log:', error)
+  }
+  auditLoading.value = false
+}
+
+const addUser = async () => {
+  try {
+    await api.post('/admin/users', newUser.value)
+    newUser.value = { phone: '', email: '', display_name: '' }
+    showAddUserModal.value = false
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte lägga till användare')
+  }
+}
+
+const editingUser = ref(null)
+const showEditUserModal = ref(false)
+
+const editingQueue = ref(null)
+const showEditQueueModal = ref(false)
+
+const editUser = (user) => {
+  editingUser.value = { 
+    id: user.id,
+    display_name: user.display_name || '',
+    phone: formatPhone(user.phone),
+    email: user.email && user.email !== '-' ? user.email : ''
+  }
+  showEditUserModal.value = true
+}
+
+const saveUser = async () => {
+  if (!editingUser.value) return
+  try {
+    // Normalisera telefonnummer
+    let phone = editingUser.value.phone
+    if (phone) {
+      phone = phone.replace(/\D/g, '')
+      if (phone.startsWith('0')) {
+        phone = '46' + phone.substring(1)
+      }
+    }
+    
+    await api.put(`/admin/users/${editingUser.value.id}`, {
+      display_name: editingUser.value.display_name,
+      phone: phone,
+      email: editingUser.value.email || null
+    })
+    showEditUserModal.value = false
+    editingUser.value = null
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte spara ändringar')
+  }
+}
+
+const deleteUser = async (userId) => {
+  if (!confirm('Är du säker på att du vill ta bort denna användare?')) return
+
+  try {
+    await api.delete(`/admin/users/${userId}`)
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte ta bort användare')
+  }
+}
+
+const makeAdmin = async (userId) => {
+  if (!confirm('Vill du utse denna användare till admin?')) return
+  try {
+    await api.post('/admin/admins', { userId })
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte utse admin')
+  }
+}
+
+const removeAdmin = async (userId) => {
+  if (!confirm('Vill du ta bort admin-behörighet från denna användare?')) return
+  try {
+    await api.delete(`/admin/admins/user/${userId}`)
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte ta bort admin')
+  }
+}
+
+// Köplats-redigering
+const editQueueEntry = (entry) => {
+  const joinedDate = entry.joined_at ? new Date(entry.joined_at).toISOString().split('T')[0] : ''
+  editingQueue.value = {
+    id: entry.id,
+    display_name: entry.display_name,
+    phone: entry.phone,
+    queue_type: entry.queue_type || entry.spot_type,
+    joined_at_date: joinedDate
+  }
+  showEditQueueModal.value = true
+}
+
+const saveQueueEntry = async () => {
+  if (!editingQueue.value) return
+  try {
+    await api.put(`/queue/${editingQueue.value.id}`, {
+      queue_type: editingQueue.value.queue_type,
+      joined_at: editingQueue.value.joined_at_date
+    })
+    showEditQueueModal.value = false
+    editingQueue.value = null
+    fetchQueue()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte spara ändringar')
+  }
+}
+
+const deleteQueueEntry = async (queueId) => {
+  if (!confirm('Är du säker på att du vill ta bort denna köplats?')) return
+  try {
+    await api.delete(`/queue/${queueId}`)
+    fetchQueue()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte ta bort köplats')
+  }
+}
+
+// Formatera telefonnummer för visning (46... -> 0...)
+const formatPhone = (phone) => {
+  if (!phone) return '-'
+  const str = phone.toString()
+  if (str.startsWith('46')) {
+    return '0' + str.substring(2)
+  }
+  return str
+}
+
+// Visa parkering eller köplats
+const getParkingOrQueue = (user) => {
+  // Om användaren har en parkeringsplats, visa den
+  if (user.parking_spot) {
+    return user.parking_spot
+  }
+  
+  // Om i carport-kö, visa C<position> (prioriteras)
+  if (user.in_carport_queue) {
+    return 'C' + user.carport_queue_pos
+  }
+  
+  // Om i motorvärmare-kö, visa M<position>
+  if (user.in_motor_queue) {
+    return 'M' + user.motor_queue_pos
+  }
+  
+  return '-'
+}
+
+const releaseSpot = async (spotId) => {
+  if (!confirm('Är du säker på att du vill frigöra denna plats?')) return
+
+  try {
+    await api.post(`/parking/spots/${spotId}/release`)
+    fetchSpots()
+    fetchQueue()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte frigöra plats')
+  }
+}
+
+const showLogDetails = (log) => {
+  const details = {
+    old: log.old_values ? JSON.parse(log.old_values) : null,
+    new: log.new_values ? JSON.parse(log.new_values) : null
+  }
+  alert(JSON.stringify(details, null, 2))
+}
+
+const handleLogout = () => {
+  authStore.logout()
+  router.push('/')
+}
+</script>
+
+<style scoped>
+.admin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.header-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  border-bottom: 2px solid #ddd;
+}
+
+.search-box {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 20px;
+  position: relative;
+  max-width: 400px;
+  width: 100%;
+}
+
+.search-input {
+  width: 100%;
+  padding: 12px 40px 12px 16px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  font-size: 16px;
+}
+
+.search-input:focus {
+  outline: none;
+  border-color: #4CAF50;
+}
+
+.clear-search {
+  position: absolute;
+  right: 10px;
+  background: none;
+  border: none;
+  color: #999;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 5px;
+}
+
+.clear-search:hover {
+  color: #333;
+}
+
+.tab-button {
+  padding: 12px 24px;
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+  font-size: 16px;
+  color: #666;
+}
+
+.tab-button.active {
+  color: #4CAF50;
+  border-bottom-color: #4CAF50;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid #ddd;
+}
+
+.data-table th {
+  background: #f8f9fa;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: #e0e0e0;
+}
+
+.badge-admin {
+  background: #2196F3;
+  color: white;
+}
+
+.badge-superuser {
+  background: #f44336;
+  color: white;
+}
+
+.badge-warning {
+  background: #ff9800;
+  color: white;
+}
+
+.badge-success {
+  background: #4CAF50;
+  color: white;
+}
+
+.admin-row {
+  background: #ffebee;
+}
+
+.btn-warning {
+  background: #ff9800;
+  color: white;
+}
+
+.btn-warning:hover {
+  background: #f57c00;
+}
+
+.empty-message {
+  color: #666;
+  font-style: italic;
+  padding: 20px;
+  text-align: center;
+}
+
+.btn-small {
+  padding: 6px 12px;
+  font-size: 14px;
+  margin-right: 5px;
+}
+
+.modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-content {
+  background: white;
+  padding: 30px;
+  border-radius: 12px;
+  max-width: 500px;
+  width: 90%;
+}
+
+.modal-content .form-group {
+  margin-bottom: 15px;
+}
+
+.modal-content .form-group label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 500;
+  color: #333;
+}
+
+.modal-content .form-group input {
+  width: 100%;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .admin-header {
+    flex-direction: column;
+    gap: 15px;
+    align-items: flex-start;
+  }
+
+  .admin-header h1 {
+    font-size: 1.5rem;
+  }
+
+  .header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .header-actions button {
+    flex: 1;
+    min-width: 120px;
+  }
+
+  .admin-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 0;
+    padding-bottom: 0;
+  }
+
+  .tab-button {
+    padding: 10px 16px;
+    font-size: 14px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .search-box {
+    max-width: 100%;
+  }
+
+  .card {
+    padding: 15px;
+    margin-bottom: 15px;
+  }
+
+  .card h2 {
+    font-size: 1.2rem;
+  }
+
+  /* Gör tabeller scrollbara horisontellt */
+  .table-wrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 0 -15px;
+    padding: 0 15px;
+  }
+
+  .data-table {
+    font-size: 13px;
+    min-width: 600px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 8px 6px;
+    white-space: nowrap;
+  }
+
+  .btn-small {
+    padding: 5px 8px;
+    font-size: 12px;
+    margin-right: 3px;
+    margin-bottom: 3px;
+  }
+
+  /* Stapla knappar i åtgärdskolumnen */
+  .data-table td:last-child {
+    white-space: normal;
+  }
+
+  .modal-content {
+    padding: 20px;
+    margin: 10px;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+
+  .modal-actions {
+    flex-direction: column;
+  }
+
+  .modal-actions button {
+    width: 100%;
+  }
+
+  .spots-grid {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  }
+}
+
+/* Extra små skärmar */
+@media (max-width: 480px) {
+  .data-table {
+    font-size: 12px;
+    min-width: 500px;
+  }
+
+  .tab-button {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .btn-small {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+}
+</style>

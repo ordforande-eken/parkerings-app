@@ -1,0 +1,326 @@
+<template>
+  <div class="dashboard-view">
+    <div class="container">
+      <header class="dashboard-header">
+        <h1>Min parkering</h1>
+        <div class="header-actions">
+          <button v-if="authStore.isAdmin || authStore.isSuperuser" @click="goToAdmin" class="btn-secondary">
+            Admin
+          </button>
+          <button @click="handleLogout" class="btn-secondary">Logga ut</button>
+        </div>
+      </header>
+
+      <div v-if="loading" class="loading">Laddar...</div>
+
+      <div v-else>
+        <!-- Användarinfo -->
+        <div class="card">
+          <h2>Mina uppgifter</h2>
+          <div class="user-info">
+            <p><strong>Namn:</strong> {{ user?.display_name || '-' }}</p>
+            <p><strong>Telefon:</strong> {{ formatPhone(user?.phone) }}</p>
+          </div>
+        </div>
+
+        <!-- Min parkeringsplats -->
+        <div class="card" v-if="myParkingSpot">
+          <h2>Min parkeringsplats</h2>
+          <div class="my-parking-display">
+            <div class="parking-number">{{ myParkingSpot.spot_number }}</div>
+            <div class="parking-type">{{ myParkingSpot.type }}</div>
+          </div>
+          <button @click="handleReleaseSpot" class="btn-danger" :disabled="releasing">
+            {{ releasing ? 'Frigör...' : 'Säg upp plats' }}
+          </button>
+        </div>
+
+        <!-- Ingen parkering -->
+        <div class="card" v-else>
+          <h2>Parkering</h2>
+          <p class="no-parking-message">Du har ingen parkeringsplats för tillfället.</p>
+          
+          <div class="parking-summary">
+            <div class="summary-item">
+              <strong>Motorvärmare:</strong> {{ availableByType('Motorvärmare') }} lediga
+            </div>
+            <div class="summary-item">
+              <strong>Carport:</strong> {{ availableByType('Carport') }} lediga
+            </div>
+          </div>
+
+          <div class="queue-actions">
+            <button 
+              @click="handleJoinQueue('Motorvärmare')" 
+              class="btn-primary"
+              :disabled="isInQueue('Motorvärmare')"
+            >
+              {{ isInQueue('Motorvärmare') ? 'I kön för motorvärmare' : 'Ställ dig i kö för motorvärmare' }}
+            </button>
+            <button 
+              @click="handleJoinQueue('Carport')" 
+              class="btn-primary"
+              :disabled="isInQueue('Carport')"
+            >
+              {{ isInQueue('Carport') ? 'I kön för carport' : 'Ställ dig i kö för carport' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Min köposition -->
+        <div class="card" v-if="queueEntries.length > 0">
+          <h2>Min plats i kön</h2>
+          <div v-for="entry in queueEntries" :key="entry.id" class="queue-entry">
+            <div class="queue-info">
+              <span class="queue-type">{{ entry.queue_type || entry.spot_type }}</span>
+              <span class="queue-position">Plats {{ entry.position_in_queue }} i kön</span>
+            </div>
+            <p v-if="entry.offer_sent_at" class="offer-info">
+              Erbjudande skickat: {{ new Date(entry.offer_sent_at).toLocaleDateString('sv-SE') }}
+            </p>
+            <button @click="handleLeaveQueue(entry.id)" class="btn-secondary btn-small">Lämna kön</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import api from '../api/axios'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const loading = ref(true)
+const user = ref(null)
+const myParkingSpot = ref(null)
+const allSpots = ref([])
+const queueEntries = ref([])
+const releasing = ref(false)
+
+// Computed helpers
+const availableByType = (type) => allSpots.value.filter(s => s.type === type && s.status === 'available').length
+
+onMounted(async () => {
+  await fetchData()
+})
+
+const fetchData = async () => {
+  loading.value = true
+  try {
+    // Hämta användare
+    const userRes = await api.get('/auth/me')
+    user.value = userRes.data.user
+
+    // Hämta parkeringsplatser
+    const spotsRes = await api.get('/parking/spots')
+    allSpots.value = spotsRes.data.spots
+    myParkingSpot.value = allSpots.value.find(s => s.user_id === user.value.id && s.status === 'occupied')
+
+    // Hämta köposition
+    const queueRes = await api.get('/queue/my-position')
+    queueEntries.value = queueRes.data.queueEntries || []
+  } catch (error) {
+    console.error('Error fetching data:', error)
+  }
+  loading.value = false
+}
+
+const handleLogout = () => {
+  authStore.logout()
+  router.push('/')
+}
+
+const goToAdmin = () => {
+  router.push('/admin')
+}
+
+const handleReleaseSpot = async () => {
+  if (!confirm('Är du säker på att du vill säga upp din parkeringsplats?')) return
+
+  releasing.value = true
+  try {
+    await api.post(`/parking/spots/${myParkingSpot.value.id}/release`)
+    await fetchData()
+  } catch (error) {
+    console.error('Error releasing spot:', error)
+    alert('Kunde inte frigöra plats')
+  }
+  releasing.value = false
+}
+
+const handleJoinQueue = async (spotType) => {
+  try {
+    await api.post('/queue/join', { spotType })
+    await fetchData()
+  } catch (error) {
+    console.error('Error joining queue:', error)
+    alert(error.response?.data?.error || 'Kunde inte ställa dig i kön')
+  }
+}
+
+const handleLeaveQueue = async (queueId) => {
+  if (!confirm('Är du säker på att du vill lämna kön?')) return
+
+  try {
+    await api.post('/queue/leave', { queueId })
+    await fetchData()
+  } catch (error) {
+    console.error('Error leaving queue:', error)
+    alert('Kunde inte lämna kön')
+  }
+}
+
+const isInQueue = (spotType) => {
+  return queueEntries.value.some(e => e.spot_type === spotType || e.queue_type === spotType)
+}
+
+// Formatera telefonnummer för visning (46... -> 0...)
+const formatPhone = (phone) => {
+  if (!phone) return '-'
+  const str = phone.toString()
+  if (str.startsWith('46')) {
+    return '0' + str.substring(2)
+  }
+  return str
+}
+</script>
+
+<style scoped>
+.dashboard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+}
+
+.header-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.user-info p {
+  margin-bottom: 10px;
+}
+
+.parking-info p {
+  margin-bottom: 10px;
+}
+
+.queue-entry {
+  padding: 15px;
+  background: #f8f9fa;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.offer-info {
+  color: #ff9800;
+  font-weight: bold;
+}
+
+.my-parking-display {
+  text-align: center;
+  padding: 30px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-radius: 12px;
+  color: white;
+  margin-bottom: 20px;
+}
+
+.parking-number {
+  font-size: 4rem;
+  font-weight: bold;
+}
+
+.parking-type {
+  font-size: 1.2rem;
+  opacity: 0.9;
+}
+
+.no-parking-message {
+  color: #666;
+  margin-bottom: 20px;
+}
+
+.parking-summary {
+  display: flex;
+  gap: 30px;
+  margin-bottom: 20px;
+  padding: 15px;
+  background: #f8f9fa;
+  border-radius: 8px;
+}
+
+.summary-item {
+  font-size: 1rem;
+}
+
+.queue-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.queue-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.queue-type {
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+
+.queue-position {
+  background: #e3f2fd;
+  color: #1565c0;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-weight: 500;
+}
+
+.btn-small {
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+.loading {
+  text-align: center;
+  padding: 40px;
+  font-size: 1.2rem;
+}
+
+@media (max-width: 768px) {
+  .dashboard-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 15px;
+  }
+
+  .parking-summary {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .queue-actions {
+    flex-direction: column;
+  }
+
+  .queue-info {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .parking-number {
+    font-size: 3rem;
+  }
+}
+</style>
