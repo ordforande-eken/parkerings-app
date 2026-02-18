@@ -29,7 +29,7 @@ router.post('/join', requireAuth, async (req, res) => {
     // Kontrollera om användaren redan står i kön
     const [existingQueue] = await pool.execute(
       `SELECT * FROM queue WHERE phone = ? AND queue_type = ? AND status = 'active'`,
-      [req.user.phone, queueType]
+      [req.user.phone.toString(), queueType]
     );
 
     if (existingQueue.length > 0) {
@@ -39,7 +39,7 @@ router.post('/join', requireAuth, async (req, res) => {
     // Lägg till i kön
     const [result] = await pool.execute(
       `INSERT INTO queue (phone, queue_type, status, joined_at, user_id) VALUES (?, ?, 'active', NOW(), ?)`,
-      [req.user.phone, queueType, req.user.id]
+      [req.user.phone.toString(), queueType, req.user.id]
     );
 
     // Logga ändring
@@ -47,8 +47,8 @@ router.post('/join', requireAuth, async (req, res) => {
 
     res.json({ success: true, message: 'Du har ställt dig i kön' });
   } catch (error) {
-    console.error('Error joining queue:', error);
-    res.status(500).json({ error: 'Kunde inte ställa dig i kön' });
+    console.error('Error joining queue:', error.message, error.code, error.sqlMessage);
+    res.status(500).json({ error: 'Kunde inte ställa dig i kön: ' + (error.sqlMessage || error.message) });
   }
 });
 
@@ -59,14 +59,17 @@ router.post('/leave', requireAuth, async (req, res) => {
   try {
     const { queueId } = req.body;
 
+    console.log(`🚪 Lämna kö: queueId=${queueId}, user.phone=${req.user.phone}`);
+
     if (!queueId) {
       return res.status(400).json({ error: 'Kö-ID krävs' });
     }
 
-    // Hämta köpost
+    // Hämta köpost (hantera både number och string format för phone)
+    const userPhone = req.user.phone;
     const [queueEntries] = await pool.execute(
-      `SELECT * FROM queue WHERE id = ? AND phone = ?`,
-      [queueId, req.user.phone]
+      `SELECT * FROM queue WHERE id = ? AND (phone = ? OR phone = ?)`,
+      [queueId, userPhone, userPhone.toString()]
     );
 
     if (queueEntries.length === 0) {
@@ -75,13 +78,21 @@ router.post('/leave', requireAuth, async (req, res) => {
 
     const queueEntry = queueEntries[0];
 
-    // Kontrollera om erbjudande redan skickats
+    // Om ett erbjudande har skickats, avbryt det också
     if (queueEntry.offer_sent_at && !queueEntry.offer_response) {
-      return res.status(400).json({ error: 'Du kan inte lämna kön när ett erbjudande har skickats' });
+      await pool.execute(
+        `UPDATE queue SET
+         status = 'cancelled',
+         offer_response = 'CANCELLED',
+         offer_responded_at = NOW(),
+         offered_spot_id = NULL
+         WHERE id = ?`,
+        [queueId]
+      );
+    } else {
+      // Markera som inaktiv
+      await pool.execute(`UPDATE queue SET status = 'cancelled' WHERE id = ?`, [queueId]);
     }
-
-    // Markera som inaktiv istället för att ta bort
-    await pool.execute(`UPDATE queue SET status = 'cancelled' WHERE id = ?`, [queueId]);
 
     // Logga ändring
     await logAudit(req.user.id, 'leave_queue', 'queue', queueId, queueEntry, { status: 'cancelled' }, req);
@@ -98,23 +109,76 @@ router.post('/leave', requireAuth, async (req, res) => {
  */
 router.get('/my-position', requireAuth, async (req, res) => {
   try {
+    // Prova både med och utan toString för att hantera olika lagrade format
+    const userPhone = req.user.phone;
     const [queueEntries] = await pool.execute(
-      `SELECT q.*, 
+      `SELECT q.*,
        q.queue_type as spot_type,
-       (SELECT COUNT(*) FROM queue q2 
-        WHERE q2.queue_type = q.queue_type 
-        AND q2.joined_at < q.joined_at 
+       (SELECT COUNT(*) FROM queue q2
+        WHERE q2.queue_type = q.queue_type
+        AND q2.joined_at < q.joined_at
+        AND q2.status = 'active') + 1 as position_in_queue,
+       (SELECT COUNT(*) FROM parking p WHERE p.p_type = q.queue_type) as total_spots
+       FROM queue q
+       WHERE (q.phone = ? OR q.phone = ?) AND q.status = 'active'
+       ORDER BY q.queue_type, q.joined_at`,
+      [userPhone, userPhone.toString()]
+    );
+
+    // Lägg till uppskattad väntetid (anta genomsnittlig omsättning på 12 månader per plats)
+    const AVERAGE_TURNOVER_MONTHS = 12;
+    const entriesWithEstimate = queueEntries.map(entry => {
+      const totalSpots = entry.total_spots || 1;
+      // Uppskattning: position / antal platser * genomsnittlig omsättningstid
+      const estimatedMonths = Math.ceil((entry.position_in_queue / totalSpots) * AVERAGE_TURNOVER_MONTHS);
+      return {
+        ...entry,
+        estimated_wait_months: estimatedMonths
+      };
+    });
+
+    res.json({ success: true, queueEntries: entriesWithEstimate });
+  } catch (error) {
+    console.error('Error fetching queue position:', error);
+    res.status(500).json({ error: 'Kunde inte hämta köposition' });
+  }
+});
+
+/**
+ * Hämta köposter för specifik parkeringstyp (admin)
+ * Sorterad efter joined_at (FIFO)
+ */
+router.get('/by-type/:type', requireAuth, async (req, res) => {
+  try {
+    if (!req.user.isAdmin && !req.user.is_superuser) {
+      return res.status(403).json({ error: 'Kräver admin-behörighet' });
+    }
+
+    const { type } = req.params;
+
+    // Konvertera till rätt format
+    const queueType = type === 'carport' || type === 'Carport' ? 'Carport' : 'Motorvärmare';
+
+    const [queueEntries] = await pool.execute(
+      `SELECT q.*,
+       q.queue_type as spot_type,
+       u.display_name,
+       u.email,
+       (SELECT COUNT(*) FROM queue q2
+        WHERE q2.queue_type = q.queue_type
+        AND q2.joined_at < q.joined_at
         AND q2.status = 'active') + 1 as position_in_queue
        FROM queue q
-       WHERE q.phone = ? AND q.status = 'active'
-       ORDER BY q.queue_type, q.joined_at`,
-      [req.user.phone]
+       LEFT JOIN users u ON q.phone = u.phone
+       WHERE q.queue_type = ? AND q.status = 'active'
+       ORDER BY q.joined_at ASC`,
+      [queueType]
     );
 
     res.json({ success: true, queueEntries });
   } catch (error) {
-    console.error('Error fetching queue position:', error);
-    res.status(500).json({ error: 'Kunde inte hämta köposition' });
+    console.error('Error fetching queue by type:', error);
+    res.status(500).json({ error: 'Kunde inte hämta kö' });
   }
 });
 

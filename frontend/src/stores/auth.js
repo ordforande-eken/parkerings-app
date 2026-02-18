@@ -73,6 +73,12 @@ export const useAuthStore = defineStore('auth', {
       this.token = null
       localStorage.removeItem('token')
       api.post('/auth/logout').catch(() => {})
+    },
+
+    setAuth(token, user) {
+      this.token = token
+      this.user = user
+      localStorage.setItem('token', token)
     }
   }
 })

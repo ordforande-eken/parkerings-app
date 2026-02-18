@@ -163,12 +163,12 @@ router.post('/spots/:id/release', requireAuth, async (req, res) => {
     // Skicka e-post till info.sodranorrland@hsb.se
     await sendParkingReleasedEmail(spot.spot_number, renterName);
 
-    // Skicka erbjudande till nästa i kön
-    try {
-      await sendOfferToNextInQueue(spot.p_type, spot.spot_number);
-    } catch (error) {
-      console.error('Error sending offer to next in queue:', error);
-    }
+    // Automatisk inbjudan avstängd - hanteras manuellt via admin-vy
+    // try {
+    //   await sendOfferToNextInQueue(spot.p_type, spot.spot_number);
+    // } catch (error) {
+    //   console.error('Error sending offer to next in queue:', error);
+    // }
 
     res.json({ success: true, message: 'Parkeringsplats frigjord' });
   } catch (error) {

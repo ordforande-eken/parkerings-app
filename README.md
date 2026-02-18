@@ -19,7 +19,28 @@ Webbapplikation för hantering av parkeringsplatsuthyrning.
 - **SMS**: 46elks.com
 - **Autentisering**: JWT
 
-## Utveckling
+## Snabbstart med Docker (Rekommenderat)
+
+```bash
+# 1. Konfigurera miljövariabler
+cp .env.docker.example .env
+# Redigera .env med dina värden
+
+# 2. Starta appen
+docker-compose up -d
+
+# Eller använd start-scriptet
+./docker/start.sh
+```
+
+Appen är nu tillgänglig på:
+- **Frontend**: http://localhost
+- **Backend API**: http://localhost:3001
+- **Health check**: http://localhost:3001/health
+
+Se [DOCKER.md](./DOCKER.md) för detaljerad Docker-guide.
+
+## Utveckling (utan Docker)
 
 ### Förutsättningar
 
@@ -48,7 +69,7 @@ npm run dev:frontend  # Port 5173
 npm run dev:backend   # Port 3001
 ```
 
-## Produktion
+## Produktion (utan Docker)
 
 Se [DEPLOYMENT.md](./DEPLOYMENT.md) för detaljerad deployment-guide.
 
@@ -78,9 +99,12 @@ parkerings-app/
 │   ├── services/      # Business logic
 │   ├── middleware/    # Express middleware
 │   └── config/        # Konfiguration
+├── docker/            # Docker konfiguration
+│   └── nginx.conf     # Nginx config för frontend
+├── docker-compose.yml # Docker Compose för produktion
+├── docker-compose.dev.yml # Docker Compose för utveckling
 ├── .env               # Miljövariabler (ej i git)
-├── ecosystem.config.js # PM2 konfiguration
-└── DEPLOYMENT.md      # Deployment guide
+└── DOCKER.md          # Docker deployment guide
 ```
 
 ## API Endpoints
@@ -99,6 +123,12 @@ parkerings-app/
 - CORS-konfiguration
 - Helmet.js för säkerhetsheaders
 - Bcrypt för lösenordshashing
+
+## Dokumentation
+
+- [DOCKER.md](./DOCKER.md) - Docker deployment guide
+- [DEPLOYMENT.md](./DEPLOYMENT.md) - Manuell deployment guide
+- [DEPLOYMENT_CHECKLIST.md](./DEPLOYMENT_CHECKLIST.md) - Deployment checklista
 
 ## Licens
 

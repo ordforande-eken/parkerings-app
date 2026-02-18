@@ -2,7 +2,7 @@ import express from 'express';
 import pool from '../config/database.js';
 import { requireAuth, requireAdmin, requireSuperuser } from '../middleware/auth.js';
 import { logAudit } from '../services/audit.js';
-import { sendOfferToNextInQueue } from '../services/offer.js';
+import { sendOfferToNextInQueue, sendOfferToSpecificPerson, getDefaultTemplate } from '../services/offer.js';
 
 const router = express.Router();
 
@@ -57,24 +57,48 @@ router.post('/users', requireAdmin, async (req, res) => {
     // Normalisera telefonnummer
     const normalizedPhone = normalizePhone(phone);
 
-    // Kontrollera om användare redan finns
+    // Kontrollera om namn redan finns
+    if (display_name) {
+      const [existing] = await pool.execute(
+        `SELECT id, display_name, phone FROM users WHERE display_name = ?`,
+        [display_name]
+      );
+      if (existing.length > 0) {
+        const existingUser = existing[0];
+        const phone = existingUser.phone ? existingUser.phone.toString() : '';
+        const formattedPhone = phone.startsWith('46') ? '0' + phone.substring(2) : phone;
+        return res.status(400).json({
+          error: `Namnet finns redan (${formattedPhone || 'inget telefonnummer'})`
+        });
+      }
+    }
+
+    // Kontrollera om telefonnummer redan finns
     if (normalizedPhone) {
       const [existing] = await pool.execute(
-        `SELECT * FROM users WHERE phone = ?`,
+        `SELECT id, display_name, phone FROM users WHERE phone = ?`,
         [normalizedPhone]
       );
       if (existing.length > 0) {
-        return res.status(400).json({ error: 'Användare med detta telefonnummer finns redan' });
+        const existingUser = existing[0];
+        const name = existingUser.display_name || 'Okänt namn';
+        return res.status(400).json({
+          error: `Telefonnummer finns redan (${name})`
+        });
       }
     }
 
     if (email) {
       const [existing] = await pool.execute(
-        `SELECT * FROM users WHERE email = ?`,
+        `SELECT id, display_name, email FROM users WHERE email = ?`,
         [email]
       );
       if (existing.length > 0) {
-        return res.status(400).json({ error: 'Användare med denna e-post finns redan' });
+        const existingUser = existing[0];
+        const name = existingUser.display_name || 'Okänt namn';
+        return res.status(400).json({
+          error: `E-postadressen finns redan (${name})`
+        });
       }
     }
 
@@ -118,13 +142,60 @@ router.put('/users/:id', requireAdmin, async (req, res) => {
 
     const oldValues = { ...users[0] };
 
+    // Normalisera telefonnummer om det anges
+    const normalizedPhone = phone !== undefined && phone !== null ? normalizePhone(phone) : undefined;
+
+    // Kontrollera om namn redan finns hos annan användare
+    if (display_name && display_name !== oldValues.display_name) {
+      const [existing] = await pool.execute(
+        `SELECT id, display_name, phone FROM users WHERE display_name = ? AND id != ?`,
+        [display_name, userId]
+      );
+      if (existing.length > 0) {
+        const existingUser = existing[0];
+        const existingPhone = existingUser.phone ? existingUser.phone.toString() : '';
+        const formattedPhone = existingPhone.startsWith('46') ? '0' + existingPhone.substring(2) : existingPhone;
+        return res.status(400).json({
+          error: `Namnet finns redan (${formattedPhone || 'inget telefonnummer'})`
+        });
+      }
+    }
+
+    // Kontrollera om telefonnummer redan finns hos annan användare
+    if (normalizedPhone && normalizedPhone !== oldValues.phone?.toString()) {
+      const [existing] = await pool.execute(
+        `SELECT id, display_name, phone FROM users WHERE phone = ? AND id != ?`,
+        [normalizedPhone, userId]
+      );
+      if (existing.length > 0) {
+        const existingUser = existing[0];
+        const name = existingUser.display_name || 'Okänt namn';
+        return res.status(400).json({
+          error: `Telefonnummer finns redan (${name})`
+        });
+      }
+    }
+
+    // Kontrollera om e-post redan finns hos annan användare
+    if (email && email !== oldValues.email) {
+      const [existing] = await pool.execute(
+        `SELECT id, display_name, email FROM users WHERE email = ? AND id != ?`,
+        [email, userId]
+      );
+      if (existing.length > 0) {
+        const existingUser = existing[0];
+        const name = existingUser.display_name || 'Okänt namn';
+        return res.status(400).json({
+          error: `E-postadressen finns redan (${name})`
+        });
+      }
+    }
+
     // Uppdatera
     const updates = [];
     const params = [];
 
-    if (phone !== undefined && phone !== null) {
-      // Normalisera telefonnummer
-      const normalizedPhone = normalizePhone(phone);
+    if (normalizedPhone !== undefined) {
       updates.push('phone = ?');
       params.push(normalizedPhone);
     }
@@ -369,6 +440,290 @@ router.post('/send-offer', requireAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error sending offer:', error);
     res.status(500).json({ error: 'Kunde inte skicka erbjudande' });
+  }
+});
+
+/**
+ * Hämta meddelandemall (admin)
+ */
+router.get('/message-template', requireAdmin, async (req, res) => {
+  try {
+    const [templates] = await pool.execute(
+      `SELECT * FROM message_templates WHERE template_key = 'parking_offer'`
+    );
+
+    if (templates.length === 0) {
+      return res.json({
+        success: true,
+        template: {
+          template_key: 'parking_offer',
+          template_text: getDefaultTemplate()
+        }
+      });
+    }
+
+    res.json({ success: true, template: templates[0] });
+  } catch (error) {
+    console.error('Error fetching message template:', error);
+    res.status(500).json({ error: 'Kunde inte hämta meddelandemall' });
+  }
+});
+
+/**
+ * Uppdatera meddelandemall (admin)
+ */
+router.put('/message-template', requireAdmin, async (req, res) => {
+  try {
+    const { template_text } = req.body;
+
+    console.log('📝 Uppdaterar meddelandemall:', { template_text: template_text?.substring(0, 50) + '...' });
+
+    if (!template_text) {
+      return res.status(400).json({ error: 'Mall-text krävs' });
+    }
+
+    // Kolla om mall finns
+    const [existing] = await pool.execute(
+      `SELECT * FROM message_templates WHERE template_key = 'parking_offer'`
+    );
+
+    console.log('📋 Befintlig mall:', existing.length > 0 ? 'finns' : 'finns inte');
+
+    if (existing.length === 0) {
+      // Skapa ny
+      await pool.execute(
+        `INSERT INTO message_templates (template_key, template_text, updated_by) VALUES ('parking_offer', ?, ?)`,
+        [template_text, req.user.id]
+      );
+    } else {
+      // Uppdatera befintlig
+      await pool.execute(
+        `UPDATE message_templates SET template_text = ?, updated_by = ? WHERE template_key = 'parking_offer'`,
+        [template_text, req.user.id]
+      );
+    }
+
+    // Logga ändring
+    await logAudit(req.user.id, 'update_message_template', 'message_template', null, existing[0] || null, { template_text }, req);
+
+    console.log('✅ Meddelandemall uppdaterad');
+    res.json({ success: true, message: 'Meddelandemall uppdaterad' });
+  } catch (error) {
+    console.error('❌ Error updating message template:', error.message, error.code, error.sqlMessage);
+    res.status(500).json({ error: 'Kunde inte uppdatera meddelandemall: ' + (error.sqlMessage || error.message) });
+  }
+});
+
+/**
+ * Skicka manuellt erbjudande till specifik person (admin)
+ */
+router.post('/send-manual-offer', requireAdmin, async (req, res) => {
+  try {
+    const { queueId, spotId, customMessage } = req.body;
+
+    if (!queueId || !spotId) {
+      return res.status(400).json({ error: 'queueId och spotId krävs' });
+    }
+
+    // Hämta köpost
+    const [queueEntries] = await pool.execute(
+      `SELECT * FROM queue WHERE id = ? AND status = 'active'`,
+      [queueId]
+    );
+
+    if (queueEntries.length === 0) {
+      return res.status(404).json({ error: 'Köpost hittades inte eller är inte aktiv' });
+    }
+
+    const queueEntry = queueEntries[0];
+
+    // Kontrollera att inget erbjudande redan skickats
+    if (queueEntry.offer_sent_at && !queueEntry.offer_response) {
+      return res.status(400).json({ error: 'Personen har redan ett aktivt erbjudande' });
+    }
+
+    // Hämta parkeringsplats
+    const [spots] = await pool.execute(
+      `SELECT * FROM parking WHERE id = ?`,
+      [spotId]
+    );
+
+    if (spots.length === 0) {
+      return res.status(404).json({ error: 'Parkeringsplats hittades inte' });
+    }
+
+    const spot = spots[0];
+
+    // Kontrollera att platsen är ledig
+    if (spot.phone && spot.phone !== 'Ledig') {
+      return res.status(400).json({ error: 'Parkeringsplatsen är inte ledig' });
+    }
+
+    // Kontrollera att typerna matchar
+    const queueType = queueEntry.queue_type;
+    const spotType = spot.p_type;
+    if ((queueType === 'Carport' && spotType !== 'Carport') ||
+        (queueType === 'Motorvärmare' && spotType !== 'Motorvärmare')) {
+      return res.status(400).json({ error: 'Kötyp och parkeringsplatstyp matchar inte' });
+    }
+
+    // Skicka erbjudande (inkludera spotId för att kunna gråa ut platsen i UI)
+    const result = await sendOfferToSpecificPerson(queueEntry, spot.spot_number, spotType, customMessage || null, spot.id);
+
+    // Logga
+    await logAudit(req.user.id, 'send_manual_offer', 'queue', queueEntry.id, null, {
+      phone: queueEntry.phone,
+      spotId: spot.id,
+      spotNumber: spot.spot_number
+    }, req);
+
+    res.json({
+      success: true,
+      message: `Erbjudande skickat till ${queueEntry.phone}`,
+      offerCode: result.offerCode
+    });
+  } catch (error) {
+    console.error('Error sending manual offer:', error);
+    res.status(500).json({ error: 'Kunde inte skicka erbjudande' });
+  }
+});
+
+/**
+ * Manuellt hantera erbjudandesvar (admin)
+ */
+router.post('/manual-offer-response', requireAdmin, async (req, res) => {
+  try {
+    const { queueId, response } = req.body;
+
+    if (!queueId || !response) {
+      return res.status(400).json({ error: 'queueId och response krävs' });
+    }
+
+    if (response !== 'JA' && response !== 'NEJ') {
+      return res.status(400).json({ error: 'response måste vara JA eller NEJ' });
+    }
+
+    // Hämta köpost
+    const [queueEntries] = await pool.execute(
+      `SELECT q.*, u.id as user_id, u.display_name
+       FROM queue q
+       LEFT JOIN users u ON q.phone = u.phone
+       WHERE q.id = ? AND q.offer_sent_at IS NOT NULL AND q.offer_response IS NULL`,
+      [queueId]
+    );
+
+    if (queueEntries.length === 0) {
+      return res.status(404).json({ error: 'Inget aktivt erbjudande hittades' });
+    }
+
+    const queueEntry = queueEntries[0];
+
+    if (response === 'JA') {
+      // Hitta platsen som erbjudandet gäller
+      let spotId = queueEntry.offered_spot_id;
+      let spot;
+
+      if (spotId) {
+        const [spots] = await pool.execute('SELECT * FROM parking WHERE id = ?', [spotId]);
+        spot = spots[0];
+      }
+
+      // Om ingen specifik plats, hitta en ledig av rätt typ
+      if (!spot || (spot.phone && spot.phone !== 'Ledig')) {
+        const [availableSpots] = await pool.execute(
+          `SELECT * FROM parking WHERE p_type = ? AND (phone = 'Ledig' OR phone IS NULL) LIMIT 1`,
+          [queueEntry.queue_type]
+        );
+        if (availableSpots.length === 0) {
+          return res.status(400).json({ error: 'Ingen ledig plats av rätt typ finns' });
+        }
+        spot = availableSpots[0];
+      }
+
+      // Tilldela platsen
+      await pool.execute(
+        `UPDATE parking SET phone = ?, updated_at = NOW() WHERE id = ?`,
+        [queueEntry.phone.toString(), spot.id]
+      );
+
+      // Markera erbjudandet som accepterat
+      await pool.execute(
+        `UPDATE queue SET
+         offer_response = 'JA',
+         offer_responded_at = NOW(),
+         status = 'completed'
+         WHERE id = ?`,
+        [queueEntry.id]
+      );
+
+      // Ta bort från andra köer
+      await pool.execute(
+        `UPDATE queue SET status = 'cancelled' WHERE phone = ? AND id != ? AND status = 'active'`,
+        [queueEntry.phone, queueEntry.id]
+      );
+
+      // Logga
+      await logAudit(req.user.id, 'manual_accept_offer', 'queue', queueEntry.id, null, {
+        phone: queueEntry.phone,
+        spot_number: spot.spot_number,
+        admin_action: true
+      }, req);
+
+      res.json({
+        success: true,
+        message: `Erbjudande accepterat. Plats ${spot.spot_number} tilldelad till ${queueEntry.display_name || queueEntry.phone}`
+      });
+
+    } else {
+      // NEJ - neka erbjudandet
+      await pool.execute(
+        `UPDATE queue SET
+         offer_response = 'NEJ',
+         offer_responded_at = NOW(),
+         offer_sent_at = NULL,
+         offer_expires_at = NULL,
+         offer_text = NULL,
+         offered_spot_id = NULL
+         WHERE id = ?`,
+        [queueEntry.id]
+      );
+
+      // Logga
+      await logAudit(req.user.id, 'manual_decline_offer', 'queue', queueEntry.id, null, {
+        phone: queueEntry.phone,
+        admin_action: true
+      }, req);
+
+      res.json({
+        success: true,
+        message: 'Erbjudande nekat. Personen behåller sin plats i kön.'
+      });
+    }
+
+  } catch (error) {
+    console.error('Error handling manual offer response:', error);
+    res.status(500).json({ error: 'Kunde inte hantera erbjudandesvar' });
+  }
+});
+
+/**
+ * Hämta besvarade erbjudanden (admin)
+ */
+router.get('/responded-offers', requireAdmin, async (req, res) => {
+  try {
+    const [offers] = await pool.execute(
+      `SELECT q.*, u.display_name
+       FROM queue q
+       LEFT JOIN users u ON q.phone = u.phone
+       WHERE q.offer_response IS NOT NULL
+       ORDER BY q.offer_responded_at DESC
+       LIMIT 50`
+    );
+
+    res.json({ success: true, offers });
+  } catch (error) {
+    console.error('Error fetching responded offers:', error);
+    res.status(500).json({ error: 'Kunde inte hämta besvarade erbjudanden' });
   }
 });
 

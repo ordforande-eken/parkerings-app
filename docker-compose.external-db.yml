@@ -1,0 +1,45 @@
+version: '3.8'
+
+# Version som använder extern MariaDB (inte container)
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: parkerings-backend
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - parkerings-network
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: parkerings-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - parkerings-network
+    restart: unless-stopped
+
+networks:
+  parkerings-network:
+    driver: bridge

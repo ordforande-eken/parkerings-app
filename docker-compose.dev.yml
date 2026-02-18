@@ -1,0 +1,69 @@
+version: '3.8'
+
+# Development version med hot reload
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.dev
+    container_name: parkerings-backend-dev
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - ./logs:/app/logs
+    depends_on:
+      - mariadb
+    networks:
+      - parkerings-network
+    command: npm run dev
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend.dev
+    container_name: parkerings-frontend-dev
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - parkerings-network
+    environment:
+      - VITE_API_URL=http://localhost:3001
+    restart: unless-stopped
+
+  mariadb:
+    image: mariadb:10.11
+    container_name: parkerings-db-dev
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD:-rootpassword}
+      - MYSQL_DATABASE=${DB_NAME:-parkeringbrf}
+      - MYSQL_USER=${DB_USER:-parkering}
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb-data-dev:/var/lib/mysql
+      - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./backend/database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    networks:
+      - parkerings-network
+    restart: unless-stopped
+
+networks:
+  parkerings-network:
+    driver: bridge
+
+volumes:
+  mariadb-data-dev:

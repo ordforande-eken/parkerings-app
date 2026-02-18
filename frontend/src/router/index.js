@@ -25,6 +25,12 @@ const router = createRouter({
       name: 'admin',
       component: () => import('../views/AdminView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true }
+    },
+    {
+      path: '/admin/rent-out/:spotId',
+      name: 'rent-out',
+      component: () => import('../views/RentOutView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true }
     }
   ]
 })

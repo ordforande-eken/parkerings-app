@@ -105,22 +105,36 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="spot in filteredSpots" :key="spot.id">
+              <tr v-for="spot in filteredSpots" :key="spot.id" :class="{ 'greyed-out': isSpotGreyedOut(spot) }">
                 <td>{{ spot.spot_number }}</td>
                 <td>{{ spot.type }}</td>
                 <td>
-                  <span :class="['badge', spot.status === 'occupied' ? 'badge-warning' : 'badge-success']">
+                  <span v-if="isSpotGreyedOut(spot)" class="badge badge-pending">
+                    Erbjudande skickat
+                  </span>
+                  <span v-else :class="['badge', spot.status === 'occupied' ? 'badge-warning' : 'badge-success']">
                     {{ spot.status === 'occupied' ? 'Uthyrd' : 'Ledig' }}
                   </span>
                 </td>
-                <td>{{ spot.display_name || (spot.renter_phone && spot.renter_phone !== 'Ledig' ? spot.renter_phone : '-') }}</td>
                 <td>
-                  <button 
+                  <span v-if="isSpotGreyedOut(spot)" class="offer-pending-text">Erbjuden, väntar på svar</span>
+                  <span v-else>{{ spot.display_name || (spot.renter_phone && spot.renter_phone !== 'Ledig' ? spot.renter_phone : '-') }}</span>
+                </td>
+                <td>
+                  <button
                     v-if="spot.status === 'occupied'"
                     @click="releaseSpot(spot.id)"
                     class="btn-small btn-danger"
                   >
                     Frigör
+                  </button>
+                  <button
+                    v-else
+                    @click="goToRentOut(spot)"
+                    class="btn-small btn-primary"
+                    :disabled="isSpotGreyedOut(spot)"
+                  >
+                    Hyr ut
                   </button>
                 </td>
               </tr>
@@ -144,11 +158,11 @@
                 <th>Telefon</th>
                 <th>Kö sedan</th>
                 <th>Erbjudande</th>
-                <th v-if="authStore.isSuperuser">Åtgärder</th>
+                <th>Åtgärder</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(entry, index) in carportQueue" :key="entry.id">
+              <tr v-for="(entry, index) in carportQueue" :key="entry.id" :class="{ 'row-offer-sent': entry.offer_sent_at }">
                 <td><strong>{{ index + 1 }}</strong></td>
                 <td>{{ entry.display_name || '-' }}</td>
                 <td>{{ entry.phone }}</td>
@@ -159,9 +173,15 @@
                   </span>
                   <span v-else class="badge">Väntar</span>
                 </td>
-                <td v-if="authStore.isSuperuser">
-                  <button @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
-                  <button @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                <td>
+                  <template v-if="entry.offer_sent_at">
+                    <span class="offer-sent-text">Erbjudande skickat</span>
+                  </template>
+                  <template v-else>
+                    <button @click="rentOutToQueueEntry(entry, 'Carport')" class="btn-small btn-primary">Hyr ut</button>
+                    <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
+                    <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                  </template>
                 </td>
               </tr>
             </tbody>
@@ -181,11 +201,11 @@
                 <th>Telefon</th>
                 <th>Kö sedan</th>
                 <th>Erbjudande</th>
-                <th v-if="authStore.isSuperuser">Åtgärder</th>
+                <th>Åtgärder</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(entry, index) in motorvarmareQueue" :key="entry.id">
+              <tr v-for="(entry, index) in motorvarmareQueue" :key="entry.id" :class="{ 'row-offer-sent': entry.offer_sent_at }">
                 <td><strong>{{ index + 1 }}</strong></td>
                 <td>{{ entry.display_name || '-' }}</td>
                 <td>{{ entry.phone }}</td>
@@ -196,15 +216,99 @@
                   </span>
                   <span v-else class="badge">Väntar</span>
                 </td>
-                <td v-if="authStore.isSuperuser">
-                  <button @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
-                  <button @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                <td>
+                  <template v-if="entry.offer_sent_at">
+                    <span class="offer-sent-text">Erbjudande skickat</span>
+                  </template>
+                  <template v-else>
+                    <button @click="rentOutToQueueEntry(entry, 'Motorvärmare')" class="btn-small btn-primary">Hyr ut</button>
+                    <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
+                    <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
+                  </template>
                 </td>
               </tr>
             </tbody>
           </table>
           </div>
           <p v-if="motorvarmareQueue.length === 0" class="empty-message">Ingen i kön</p>
+        </div>
+      </div>
+
+      <!-- Erbjudanden -->
+      <div v-if="activeTab === 'offers'" class="tab-content">
+        <div class="card">
+          <h2>Aktiva erbjudanden</h2>
+          <div v-if="queueLoading" class="loading">Laddar...</div>
+          <div v-else-if="activeOffers.length === 0" class="empty-message">
+            <p>Inga aktiva erbjudanden</p>
+          </div>
+          <div v-else class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Telefon</th>
+                  <th>Plats</th>
+                  <th>Typ</th>
+                  <th>Skickat</th>
+                  <th>Utgår</th>
+                  <th>Kod</th>
+                  <th>Åtgärder</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="offer in activeOffers" :key="offer.id">
+                  <td>{{ offer.display_name || '-' }}</td>
+                  <td>{{ formatPhone(offer.phone) }}</td>
+                  <td><strong>{{ offer.spot_number }}</strong></td>
+                  <td>{{ offer.spot_type }}</td>
+                  <td>{{ formatDateTime(offer.offer_sent_at) }}</td>
+                  <td>{{ formatDateTime(offer.offer_expires_at) }}</td>
+                  <td><code>{{ offer.offer_text }}</code></td>
+                  <td>
+                    <button @click="manualAcceptOffer(offer)" class="btn-small btn-success">Ja</button>
+                    <button @click="manualDeclineOffer(offer)" class="btn-small btn-warning">Nej</button>
+                    <button @click="showOfferDetails(offer)" class="btn-small btn-secondary">Info</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Besvarade erbjudanden</h2>
+          <div v-if="respondedOffers.length === 0" class="empty-message">
+            <p>Inga besvarade erbjudanden</p>
+          </div>
+          <div v-else class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Telefon</th>
+                  <th>Typ</th>
+                  <th>Svar</th>
+                  <th>Skickat</th>
+                  <th>Besvarat</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="offer in respondedOffers" :key="offer.id" :class="getOfferResponseClass(offer.offer_response)">
+                  <td>{{ offer.display_name || '-' }}</td>
+                  <td>{{ formatPhone(offer.phone) }}</td>
+                  <td>{{ offer.queue_type }}</td>
+                  <td>
+                    <span :class="['badge', getOfferResponseBadgeClass(offer.offer_response)]">
+                      {{ getOfferResponseText(offer.offer_response) }}
+                    </span>
+                  </td>
+                  <td>{{ formatDateTime(offer.offer_sent_at) }}</td>
+                  <td>{{ formatDateTime(offer.offer_responded_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -329,6 +433,7 @@ const tabs = [
   { id: 'users', label: 'Användare' },
   { id: 'parking', label: 'Parkeringsplatser' },
   { id: 'queue', label: 'Kö' },
+  { id: 'offers', label: 'Erbjudanden' },
   { id: 'audit', label: 'Ändringslogg' }
 ]
 
@@ -361,30 +466,70 @@ const filteredSpots = computed(() => {
   )
 })
 
-// Separera köerna per typ med sökfilter
+// Separera köerna per typ med sökfilter, sorterat efter datum (äldst först)
 const carportQueue = computed(() => {
   let queue = queueEntries.value.filter(e => e.queue_type === 'Carport' || e.spot_type === 'Carport')
   if (searchTerm.value) {
     const term = searchTerm.value.toLowerCase()
-    queue = queue.filter(e => 
+    queue = queue.filter(e =>
       (e.display_name && e.display_name.toLowerCase().includes(term)) ||
       (e.phone && e.phone.toString().includes(term))
     )
   }
-  return queue
+  // Sortera efter joined_at, äldst först
+  return queue.sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at))
 })
 
 const motorvarmareQueue = computed(() => {
   let queue = queueEntries.value.filter(e => e.queue_type === 'Motorvärmare' || e.spot_type === 'Motorvärmare')
   if (searchTerm.value) {
     const term = searchTerm.value.toLowerCase()
-    queue = queue.filter(e => 
+    queue = queue.filter(e =>
       (e.display_name && e.display_name.toLowerCase().includes(term)) ||
       (e.phone && e.phone.toString().includes(term))
     )
   }
-  return queue
+  // Sortera efter joined_at, äldst först
+  return queue.sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at))
 })
+
+// Kolla om en specifik plats har ett aktivt erbjudande
+const isSpotGreyedOut = (spot) => {
+  if (spot.status === 'occupied') return false
+  // Kolla om någon köpost har ett aktivt erbjudande för just denna plats
+  return queueEntries.value.some(e =>
+    e.offered_spot_id === spot.id &&
+    e.offer_sent_at &&
+    !e.offer_response
+  )
+}
+
+// Aktiva erbjudanden (skickade men inte besvarade)
+const activeOffers = computed(() => {
+  return queueEntries.value
+    .filter(e => e.offer_sent_at && !e.offer_response)
+    .map(e => {
+      const spot = spots.value.find(s => s.id === e.offered_spot_id)
+      return {
+        ...e,
+        spot_number: spot?.spot_number || '-',
+        spot_type: spot?.type || e.queue_type
+      }
+    })
+    .sort((a, b) => new Date(a.offer_sent_at) - new Date(b.offer_sent_at))
+})
+
+// Besvarade erbjudanden (accepterade, nekade, utgångna, avbrutna)
+const respondedOffers = ref([])
+
+const fetchRespondedOffers = async () => {
+  try {
+    const res = await api.get('/admin/responded-offers')
+    respondedOffers.value = res.data.offers || []
+  } catch (error) {
+    console.error('Error fetching responded offers:', error)
+  }
+}
 
 // Sökfilter för audit log
 const filteredAuditLogs = computed(() => {
@@ -409,6 +554,7 @@ onMounted(() => {
   fetchUsers()
   fetchSpots()
   fetchQueue()
+  fetchRespondedOffers()
   fetchAuditLog()
 })
 
@@ -621,12 +767,127 @@ const releaseSpot = async (spotId) => {
   }
 }
 
+const goToRentOut = (spot) => {
+  router.push(`/admin/rent-out/${spot.id}`)
+}
+
+const rentOutToQueueEntry = (entry, queueType) => {
+  // Hitta en ledig plats av rätt typ
+  const spotType = queueType === 'Carport' ? 'Carport' : 'Motorvärmare'
+  const availableSpot = spots.value.find(s =>
+    s.status === 'available' &&
+    (s.type === spotType || s.type === queueType)
+  )
+
+  if (!availableSpot) {
+    alert(`Inga lediga ${queueType.toLowerCase()}-platser finns tillgängliga.`)
+    return
+  }
+
+  // Navigera till uthyrningssidan med förval av köpost
+  router.push(`/admin/rent-out/${availableSpot.id}?queueEntryId=${entry.id}`)
+}
+
 const showLogDetails = (log) => {
   const details = {
     old: log.old_values ? JSON.parse(log.old_values) : null,
     new: log.new_values ? JSON.parse(log.new_values) : null
   }
   alert(JSON.stringify(details, null, 2))
+}
+
+// Formatera datum och tid
+const formatDateTime = (dateStr) => {
+  if (!dateStr) return '-'
+  return new Date(dateStr).toLocaleString('sv-SE', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+// Hjälpfunktioner för erbjudandesvar
+const getOfferResponseText = (response) => {
+  const texts = {
+    'JA': 'Accepterat',
+    'NEJ': 'Nekat',
+    'EXPIRED': 'Utgånget',
+    'CANCELLED': 'Avbrutet',
+    'JA_NO_SPOT': 'Accepterat (ingen plats)'
+  }
+  return texts[response] || response
+}
+
+const getOfferResponseBadgeClass = (response) => {
+  const classes = {
+    'JA': 'badge-success',
+    'NEJ': 'badge-warning',
+    'EXPIRED': 'badge-pending',
+    'CANCELLED': 'badge-pending',
+    'JA_NO_SPOT': 'badge-warning'
+  }
+  return classes[response] || ''
+}
+
+const getOfferResponseClass = (response) => {
+  if (response === 'JA') return 'row-success'
+  if (response === 'NEJ' || response === 'CANCELLED' || response === 'EXPIRED') return 'row-muted'
+  return ''
+}
+
+// Manuellt acceptera erbjudande
+const manualAcceptOffer = async (offer) => {
+  if (!confirm(`Vill du manuellt acceptera erbjudandet för ${offer.display_name || offer.phone}?`)) return
+
+  try {
+    await api.post('/admin/manual-offer-response', {
+      queueId: offer.id,
+      response: 'JA'
+    })
+    alert('Erbjudandet har accepterats och platsen tilldelats.')
+    fetchQueue()
+    fetchSpots()
+    fetchRespondedOffers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte acceptera erbjudandet')
+  }
+}
+
+// Manuellt neka erbjudande
+const manualDeclineOffer = async (offer) => {
+  if (!confirm(`Vill du manuellt neka erbjudandet för ${offer.display_name || offer.phone}?`)) return
+
+  try {
+    await api.post('/admin/manual-offer-response', {
+      queueId: offer.id,
+      response: 'NEJ'
+    })
+    alert('Erbjudandet har nekats. Personen behåller sin plats i kön.')
+    fetchQueue()
+    fetchSpots()
+    fetchRespondedOffers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte neka erbjudandet')
+  }
+}
+
+// Visa erbjudandedetaljer
+const showOfferDetails = (offer) => {
+  const details = `
+Erbjudandedetaljer
+==================
+Person: ${offer.display_name || 'Okänt namn'}
+Telefon: ${formatPhone(offer.phone)}
+Plats: ${offer.spot_number}
+Typ: ${offer.spot_type}
+Kod: ${offer.offer_text}
+Skickat: ${formatDateTime(offer.offer_sent_at)}
+Utgår: ${formatDateTime(offer.offer_expires_at)}
+Kö sedan: ${formatDateTime(offer.joined_at)}
+  `.trim()
+  alert(details)
 }
 
 const handleLogout = () => {
@@ -646,6 +907,37 @@ const handleLogout = () => {
 .header-actions {
   display: flex;
   gap: 10px;
+}
+
+.btn-approvals {
+  position: relative;
+  padding: 10px 20px;
+  background-color: #17a2b8;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.btn-approvals:hover {
+  background-color: #138496;
+}
+
+.badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  background-color: #dc3545;
+  color: white;
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .admin-tabs {
@@ -754,6 +1046,20 @@ const handleLogout = () => {
   color: white;
 }
 
+.row-offer-sent {
+  background-color: #e9ecef !important;
+}
+
+.row-offer-sent td {
+  color: #666;
+}
+
+.offer-sent-text {
+  color: #ff9800;
+  font-weight: 600;
+  font-style: italic;
+}
+
 .badge-success {
   background: #4CAF50;
   color: white;
@@ -763,6 +1069,34 @@ const handleLogout = () => {
   background: #ffebee;
 }
 
+.greyed-out {
+  background: #f5f5f5;
+  opacity: 0.7;
+}
+
+.greyed-out td {
+  color: #999;
+}
+
+.badge-pending {
+  background: #9e9e9e;
+  color: white;
+}
+
+.offer-pending-text {
+  color: #666;
+  font-style: italic;
+}
+
+.row-success {
+  background: #e8f5e9;
+}
+
+.row-muted {
+  background: #f5f5f5;
+  color: #888;
+}
+
 .btn-warning {
   background: #ff9800;
   color: white;
@@ -770,6 +1104,15 @@ const handleLogout = () => {
 
 .btn-warning:hover {
   background: #f57c00;
+}
+
+.btn-success {
+  background: #4CAF50;
+  color: white;
+}
+
+.btn-success:hover {
+  background: #45a049;
 }
 
 .empty-message {

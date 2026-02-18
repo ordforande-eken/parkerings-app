@@ -2,11 +2,24 @@ import express from 'express';
 import { createAndSendOTP, verifyOTPCode } from '../services/otp.js';
 import { loginWithOTP } from '../services/auth.js';
 import { requireAuth } from '../middleware/auth.js';
+import pool from '../config/database.js';
 
 const router = express.Router();
 
 /**
- * Begär OTP-kod
+ * Normalisera telefonnummer till internationellt format (46...)
+ */
+function normalizePhone(phone) {
+  if (!phone) return null;
+  let cleaned = phone.toString().replace(/\D/g, '');
+  if (cleaned.startsWith('0')) {
+    cleaned = '46' + cleaned.substring(1);
+  }
+  return cleaned;
+}
+
+/**
+ * Begär OTP-kod (för inloggning - kräver att användaren finns)
  */
 router.post('/otp/request', async (req, res) => {
   try {
@@ -14,6 +27,29 @@ router.post('/otp/request', async (req, res) => {
 
     if (!phone && !email) {
       return res.status(400).json({ error: 'Telefonnummer eller e-post krävs' });
+    }
+
+    // Kontrollera att användaren finns
+    let user = null;
+    if (phone) {
+      const normalizedPhone = normalizePhone(phone);
+      const [users] = await pool.execute(
+        'SELECT id FROM users WHERE phone = ?',
+        [normalizedPhone]
+      );
+      user = users[0];
+    } else if (email) {
+      const [users] = await pool.execute(
+        'SELECT id FROM users WHERE email = ?',
+        [email]
+      );
+      user = users[0];
+    }
+
+    if (!user) {
+      return res.status(400).json({
+        error: 'Du är inte registrerad. Kontakta administratören.'
+      });
     }
 
     const result = await createAndSendOTP(phone, email);
@@ -106,6 +142,68 @@ router.get('/me', requireAuth, async (req, res) => {
 router.post('/logout', (req, res) => {
   res.clearCookie('token');
   res.json({ success: true });
+});
+
+/**
+ * Ta bort användarkonto och all data
+ */
+router.delete('/delete-account', requireAuth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const userPhone = req.user.phone;
+
+    console.log(`🗑️ Tar bort användare ${userId} (${userPhone})`);
+
+    // 1. Frigör eventuella parkeringsplatser
+    const [spots] = await pool.execute(
+      `SELECT id, spot_number FROM parking_spots WHERE user_id = ?`,
+      [userId]
+    );
+
+    for (const spot of spots) {
+      await pool.execute(
+        `UPDATE parking_spots SET user_id = NULL, status = 'available', assigned_at = NULL WHERE id = ?`,
+        [spot.id]
+      );
+      console.log(`  ✅ Frigjord parkeringsplats ${spot.spot_number}`);
+    }
+
+    // 2. Ta bort från köer (med telefonnummer för att vara säker)
+    await pool.execute(
+      `DELETE FROM queue WHERE user_id = ? OR phone = ? OR phone = ?`,
+      [userId, userPhone, String(userPhone)]
+    );
+    console.log('  ✅ Borttagen från köer');
+
+    // 3. Ta bort admin-status om sådan finns
+    await pool.execute(
+      `DELETE FROM admins WHERE user_id = ?`,
+      [userId]
+    );
+    console.log('  ✅ Admin-status borttagen');
+
+    // 4. Ta bort OTP-koder
+    await pool.execute(
+      `DELETE FROM otp_codes WHERE phone = ?`,
+      [userPhone]
+    );
+    console.log('  ✅ OTP-koder borttagna');
+
+    // 5. Ta bort användaren
+    await pool.execute(
+      `DELETE FROM users WHERE id = ?`,
+      [userId]
+    );
+    console.log('  ✅ Användare borttagen');
+
+    // Rensa cookie
+    res.clearCookie('token');
+
+    res.json({ success: true, message: 'Ditt konto och all data har tagits bort' });
+  } catch (error) {
+    console.error('❌ Error deleting account:', error);
+    res.status(500).json({ error: 'Kunde inte ta bort kontot' });
+  }
 });
 
 export default router;

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import pool from '../config/database.js';
 import { sendSMS } from './sms.js';
 import { logAudit } from './audit.js';
-import { sendParkingAssignedEmail } from './email.js';
+import { sendOfferAcceptedEmail } from './email.js';
 
 /**
  * Generera en unik verifieringskod (6 tecken)
@@ -25,6 +25,90 @@ Svara NEJ ${offerCode} för att tacka nej.
 Erbjudandet gäller till ${expiryDate}.
 
 Mvh Parkeringsgruppen`;
+}
+
+/**
+ * Standardmall för parkeringserbjudande
+ */
+export function getDefaultTemplate() {
+  return `Hej [NAMN]! En [TYP] (plats [PLATS]) erbjuds nu till dig.
+
+Svara JA [KOD] för att acceptera.
+Svara NEJ [KOD] för att tacka nej.
+
+Erbjudandet gäller till [DATUM].
+
+Mvh Parkeringsgruppen`;
+}
+
+/**
+ * Skicka erbjudande till en specifik person i kön (manuellt via admin)
+ */
+export async function sendOfferToSpecificPerson(queueEntry, spotNumber, spotType, customMessage = null, spotId = null) {
+  const offerCode = generateOfferCode();
+  const expiryDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 2 veckor
+  const expiryDateStr = expiryDate.toLocaleDateString('sv-SE');
+
+  // Hämta användarens namn
+  const [users] = await pool.execute(
+    `SELECT display_name FROM users WHERE phone = ?`,
+    [queueEntry.phone]
+  );
+  const displayName = users.length > 0 && users[0].display_name ? users[0].display_name : 'medlem';
+
+  // Hämta malltext eller använd default
+  let templateText = customMessage;
+  if (!templateText) {
+    const [templates] = await pool.execute(
+      `SELECT template_text FROM message_templates WHERE template_key = 'parking_offer'`
+    );
+    templateText = templates.length > 0 ? templates[0].template_text : getDefaultTemplate();
+  }
+
+  // Ersätt mallvariabler
+  const typeText = spotType === 'Carport' ? 'carport' : 'motorvärmarplats';
+  const message = templateText
+    .replace(/\[NAMN\]/g, displayName)
+    .replace(/\[PLATS\]/g, spotNumber.toString())
+    .replace(/\[TYP\]/g, typeText)
+    .replace(/\[KOD\]/g, offerCode)
+    .replace(/\[DATUM\]/g, expiryDateStr);
+
+  // Uppdatera köposten med erbjudande
+  await pool.execute(
+    `UPDATE queue SET
+     offer_sent_at = NOW(),
+     offer_expires_at = ?,
+     offer_text = ?,
+     offer_response = NULL,
+     offer_responded_at = NULL,
+     offered_spot_id = ?
+     WHERE id = ?`,
+    [expiryDate, offerCode, spotId, queueEntry.id]
+  );
+
+  // Skicka SMS
+  const phone = '+' + queueEntry.phone.toString();
+
+  try {
+    await sendSMS(phone, message);
+    console.log(`✅ Manuellt erbjudande skickat till ${phone} med kod ${offerCode}`);
+
+    return {
+      queueId: queueEntry.id,
+      phone: queueEntry.phone,
+      offerCode,
+      expiryDate
+    };
+  } catch (error) {
+    console.error('❌ Kunde inte skicka SMS:', error);
+    // Återställ erbjudandet om SMS misslyckades
+    await pool.execute(
+      `UPDATE queue SET offer_sent_at = NULL, offer_expires_at = NULL, offer_text = NULL WHERE id = ?`,
+      [queueEntry.id]
+    );
+    throw error;
+  }
 }
 
 /**
@@ -98,19 +182,25 @@ export async function sendOfferToNextInQueue(spotType, spotNumber) {
 export async function handleOfferResponse(phone, messageText) {
   // Normalisera telefonnummer
   const normalizedPhone = phone.replace(/\D/g, '');
-  
+
+  console.log(`🔍 Behandlar SMS-svar: phone=${phone}, normalized=${normalizedPhone}, message=${messageText}`);
+
   // Parsa meddelandet - förväntar "JA XXXXXX" eller "NEJ XXXXXX"
   const parts = messageText.trim().toUpperCase().split(/\s+/);
-  
+
   if (parts.length < 2) {
+    console.log(`❌ Ogiltigt format: färre än 2 delar`);
     return { success: false, message: 'Ogiltigt format', action: 'ignored' };
   }
 
   const response = parts[0];
   const code = parts[1];
 
+  console.log(`📝 Parsad: response=${response}, code=${code}`);
+
   // Endast JA eller NEJ accepteras
   if (response !== 'JA' && response !== 'NEJ') {
+    console.log(`❌ Ogiltigt svar: ${response}`);
     return { success: false, message: 'Endast JA eller NEJ accepteras', action: 'ignored' };
   }
 
@@ -129,7 +219,17 @@ export async function handleOfferResponse(phone, messageText) {
     [normalizedPhone, code]
   );
 
+  console.log(`🔎 Sökresultat: ${queueEntries.length} träffar för phone=${normalizedPhone}, code=${code}`);
+
   if (queueEntries.length === 0) {
+    // Debug: kolla om det finns någon post med detta telefonnummer
+    const [debugEntries] = await pool.execute(
+      `SELECT id, phone, offer_text, offer_sent_at, offer_expires_at, offer_response, status
+       FROM queue WHERE phone = ? AND offer_sent_at IS NOT NULL`,
+      [normalizedPhone]
+    );
+    console.log(`🔍 Debug - poster med phone=${normalizedPhone}:`, debugEntries);
+
     return { success: false, message: 'Inget giltigt erbjudande hittades', action: 'ignored' };
   }
 
@@ -212,7 +312,7 @@ async function acceptOffer(queueEntry) {
   await sendSMS(phone, `Grattis! Du har nu tilldelats ${typeText} ${spot.spot_number}. Välkommen!`);
 
   // Skicka e-post till info.sodranorrland@hsb.se
-  await sendParkingAssignedEmail(spot.spot_number, renterName);
+  await sendOfferAcceptedEmail(spot.spot_number, renterName, queueEntry.offer_expires_at);
 
   return { 
     success: true, 

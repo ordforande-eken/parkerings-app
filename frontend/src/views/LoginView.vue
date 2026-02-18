@@ -3,15 +3,15 @@
     <div class="container">
       <div class="card login-card">
         <h1>Logga in</h1>
-        <p class="subtitle">Ange telefonnummer eller e-post för att få en inloggningskod</p>
+        <p class="subtitle">Ange telefonnummer för att få en inloggningskod</p>
 
         <form @submit.prevent="handleRequestOTP" v-if="!otpSent">
           <div class="form-group">
-            <label>Telefonnummer eller e-post</label>
+            <label>Telefonnummer</label>
             <input
               v-model="identifier"
-              type="text"
-              placeholder="0701234567 eller namn@example.com"
+              type="tel"
+              placeholder="0701234567"
               :disabled="loading"
               autofocus
             />
@@ -19,6 +19,10 @@
 
           <button type="submit" class="btn-primary" :disabled="loading || !identifier">
             {{ loading ? 'Skickar...' : 'Skicka inloggningskod' }}
+          </button>
+
+          <button type="button" class="btn-secondary" @click="router.push('/')">
+            Tillbaka till startsidan
           </button>
 
           <div v-if="error" class="error-message">
@@ -49,7 +53,7 @@
           </button>
 
           <button type="button" class="btn-secondary" @click="reset" :disabled="loading">
-            Tillbaka
+            Tillbaka till inloggning
           </button>
 
           <div v-if="error" class="error-message">
@@ -176,6 +180,37 @@ button {
 
 .btn-secondary:hover {
   background-color: #5a6268;
+}
+
+.btn-register {
+  width: 100%;
+  padding: 10px 20px;
+  background-color: transparent;
+  color: #667eea;
+  border: 1px solid #667eea;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  margin-top: 10px;
+}
+
+.btn-register:hover {
+  background-color: #667eea;
+  color: white;
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  color: #666;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 10px;
+}
+
+.btn-link:hover {
+  color: #333;
 }
 
 .error-message {

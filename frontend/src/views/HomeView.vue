@@ -8,12 +8,8 @@
       <div class="action-buttons">
         <router-link to="/login" class="btn-card">
           <div class="btn-icon">🚗</div>
-          <h2>Har parkering</h2>
-        </router-link>
-
-        <router-link to="/login" class="btn-card">
-          <div class="btn-icon">📋</div>
-          <h2>Ingen parkering</h2>
+          <h2>Logga in</h2>
+          <p>Logga in med telefonnummer</p>
         </router-link>
       </div>
     </div>

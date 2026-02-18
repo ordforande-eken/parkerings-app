@@ -2,6 +2,19 @@
 
 Denna guide beskriver hur man installerar och kör appen i produktionsmiljö.
 
+## Docker Deployment (Rekommenderat)
+
+För enklast deployment, använd Docker Compose. Se [DOCKER.md](./DOCKER.md) för detaljerad guide.
+
+**Snabbstart:**
+```bash
+docker-compose up -d
+```
+
+## Manuell Installation
+
+Denna guide beskriver manuell installation utan Docker.
+
 ## Förutsättningar
 
 - Node.js 18+ installerat

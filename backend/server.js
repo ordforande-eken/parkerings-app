@@ -11,7 +11,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Läs .env från projektets rot (två nivåer upp från backend/server.js)
-dotenv.config({ path: join(__dirname, '../.env') });
+// I Docker är .env i projektets rot, i lokal utveckling också
+const envPath = process.env.DOCKER_ENV 
+  ? '/app/.env'  // I Docker, om .env kopieras till container
+  : join(__dirname, '../.env');
+dotenv.config({ path: envPath });
+// Fallback till standard .env loading
+if (!process.env.DB_HOST) {
+    dotenv.config();
+}
 
 // Routes
 import authRoutes from './routes/auth.js';

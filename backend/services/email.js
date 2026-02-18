@@ -75,11 +75,11 @@ Detta är en automatisk notifikation från Eken Parkering systemet.`,
 }
 
 /**
- * Skicka e-post om att parkeringsplats sägts upp
+ * Skicka e-post när ett erbjudande accepteras via SMS
  */
-export async function sendParkingReleasedEmail(spotNumber, renterName) {
+export async function sendOfferAcceptedEmail(spotNumber, renterName, startDate) {
   if (!process.env.EMAIL_ENABLED || process.env.EMAIL_ENABLED !== 'true') {
-    console.log('📧 E-post inaktiverad - skulle skicka: Parkeringsplats uppsagd');
+    console.log('📧 E-post inaktiverad - skulle skicka: Erbjudande accepterat');
     return;
   }
 
@@ -89,28 +89,112 @@ export async function sendParkingReleasedEmail(spotNumber, renterName) {
     return;
   }
 
+  // Formatera datum till svensk format
+  const formattedDate = startDate instanceof Date
+    ? startDate.toLocaleDateString('sv-SE')
+    : new Date(startDate).toLocaleDateString('sv-SE');
+
   try {
     const mailOptions = {
       from: process.env.EMAIL_FROM || 'noreply@eken-alno.se',
       to: NOTIFICATION_EMAIL,
-      subject: `Parkeringsplats ${spotNumber} uppsagd - Eken Parkering`,
-      text: `Parkeringsplats ${spotNumber} har sägts upp av ${renterName || 'okänt namn'}.
+      subject: `P-plats ${spotNumber} Eken Alnö`,
+      text: `Plats ${spotNumber}
+Namn: ${renterName || 'Okänt namn'}
+Från: ${formattedDate}
 
-Detta är en automatisk notifikation från Eken Parkering systemet.`,
-      html: `
-        <h2>Parkeringsplats uppsagd</h2>
-        <p><strong>Parkeringsplatsnummer:</strong> ${spotNumber}</p>
-        <p><strong>Hyrestagare:</strong> ${renterName || 'Okänt namn'}</p>
-        <p><em>Detta är en automatisk notifikation från Eken Parkering systemet.</em></p>
-      `
+mvh
+Styrelsen Eken Alnö`
     };
 
     const info = await transport.sendMail(mailOptions);
-    console.log(`✅ E-post skickad till ${NOTIFICATION_EMAIL}:`, info.messageId);
+    console.log(`✅ E-post (erbjudande accepterat) skickad till ${NOTIFICATION_EMAIL}:`, info.messageId);
     return info;
   } catch (error) {
     console.error('❌ Kunde inte skicka e-post:', error);
-    // Kasta inte fel - e-post är inte kritiskt
+    return null;
+  }
+}
+
+/**
+ * Skicka e-post om att parkeringsplats sägts upp
+ */
+export async function sendParkingReleasedEmail(spotNumber, renterName) {
+  if (!process.env.EMAIL_ENABLED || process.env.EMAIL_ENABLED !== 'true') {
+    console.log('📧 E-post inaktiverad - skulle skicka: Uppsägning av parkeringsplats');
+    return;
+  }
+
+  const transport = createTransport();
+  if (!transport) {
+    console.warn('⚠️  SMTP inte konfigurerad - e-post skickas inte');
+    return;
+  }
+
+  const today = new Date().toLocaleDateString('sv-SE');
+  const name = renterName || 'Okänt namn';
+
+  try {
+    const mailOptions = {
+      from: process.env.EMAIL_FROM || 'noreply@eken-alno.se',
+      to: NOTIFICATION_EMAIL,
+      subject: 'Uppsägning av parkeringsplats',
+      text: `Hej HSB!
+
+Härmed säger jag, ${name} upp min parkeringsplats ${spotNumber}, i och med ${today}.
+
+mvh, ${name}`
+    };
+
+    const info = await transport.sendMail(mailOptions);
+    console.log(`✅ E-post (uppsägning) skickad till ${NOTIFICATION_EMAIL}:`, info.messageId);
+    return info;
+  } catch (error) {
+    console.error('❌ Kunde inte skicka e-post:', error);
+    return null;
+  }
+}
+
+/**
+ * Skicka e-post till admins om ny registrering som väntar på godkännande
+ */
+export async function sendNewRegistrationEmail(displayName, phone, email) {
+  if (!process.env.EMAIL_ENABLED || process.env.EMAIL_ENABLED !== 'true') {
+    console.log('📧 E-post inaktiverad - skulle skicka: Ny registrering väntar på godkännande');
+    return;
+  }
+
+  const transport = createTransport();
+  if (!transport) {
+    console.warn('⚠️  SMTP inte konfigurerad - e-post skickas inte');
+    return;
+  }
+
+  // Formatera telefonnummer för visning
+  const formattedPhone = phone ? (phone.startsWith('46') ? '0' + phone.substring(2) : phone) : 'Ej angivet';
+
+  try {
+    const mailOptions = {
+      from: process.env.EMAIL_FROM || 'noreply@eken-alno.se',
+      to: NOTIFICATION_EMAIL,
+      subject: 'Ny registrering väntar på godkännande - Eken Parkering',
+      text: `En ny hyrestagare har registrerat sig och väntar på godkännande.
+
+Namn: ${displayName}
+Telefon: ${formattedPhone}
+E-post: ${email || 'Ej angivet'}
+
+Logga in på admin-panelen för att godkänna eller avvisa registreringen.
+
+mvh
+Eken Parkering`
+    };
+
+    const info = await transport.sendMail(mailOptions);
+    console.log(`✅ E-post (ny registrering) skickad till ${NOTIFICATION_EMAIL}:`, info.messageId);
+    return info;
+  } catch (error) {
+    console.error('❌ Kunde inte skicka e-post:', error);
     return null;
   }
 }

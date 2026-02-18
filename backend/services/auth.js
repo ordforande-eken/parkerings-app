@@ -3,6 +3,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import pool from '../config/database.js';
 import { verifyOTPCode } from './otp.js';
+import { sendNewRegistrationEmail } from './email.js';
 import jwt from 'jsonwebtoken';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -111,6 +112,63 @@ export async function loginWithOTP(phone, email, code) {
       display_name: user.display_name,
       isSuperuser: user.is_superuser,
       isAdmin
+    }
+  };
+}
+
+/**
+ * Registrera ny användare (efter OTP-verifiering)
+ * Nya användare måste godkännas av admin innan de kan logga in
+ */
+export async function registerWithOTP(phone, email, displayName) {
+  // Normalisera telefonnummer
+  const normalizedPhone = normalizePhone(phone);
+
+  // Kontrollera om användaren redan finns
+  if (normalizedPhone) {
+    const [existing] = await pool.execute(
+      'SELECT id, approved FROM users WHERE phone = ?',
+      [normalizedPhone]
+    );
+    if (existing.length > 0) {
+      if (!existing[0].approved) {
+        return { success: false, error: 'Du har redan registrerat dig och väntar på godkännande.' };
+      }
+      return { success: false, error: 'Användare med detta telefonnummer finns redan' };
+    }
+  }
+
+  // Skapa användaren (ej godkänd ännu)
+  const [result] = await pool.execute(
+    `INSERT INTO users (phone, email, display_name, is_superuser, approved) VALUES (?, ?, ?, FALSE, FALSE)`,
+    [normalizedPhone, email || null, displayName]
+  );
+
+  const [newUsers] = await pool.execute(
+    `SELECT * FROM users WHERE id = ?`,
+    [result.insertId]
+  );
+  const user = newUsers[0];
+
+  console.log(`📝 Ny registrering väntar på godkännande: ${displayName} (${normalizedPhone})`);
+
+  // Skicka e-post till admins
+  try {
+    await sendNewRegistrationEmail(displayName, normalizedPhone, email);
+  } catch (emailError) {
+    console.error('Kunde inte skicka e-post om ny registrering:', emailError);
+  }
+
+  // Returnera pending status - ingen token förrän godkänd
+  return {
+    success: true,
+    pending: true,
+    message: 'Din registrering har mottagits och väntar på godkännande av administratör.',
+    user: {
+      id: user.id,
+      phone: user.phone,
+      email: user.email,
+      display_name: user.display_name
     }
   };
 }

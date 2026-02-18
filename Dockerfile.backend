@@ -1,0 +1,28 @@
+FROM node:18-alpine
+
+WORKDIR /app
+
+# Installera wget för healthcheck
+RUN apk add --no-cache wget
+
+# Kopiera package files
+COPY backend/package*.json ./
+
+# Installera dependencies
+RUN npm ci --only=production
+
+# Kopiera backend kod
+COPY backend/ ./
+
+# Skapa logs-mapp
+RUN mkdir -p logs
+
+# Exponera port
+EXPOSE 3001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD wget --quiet --tries=1 --spider http://localhost:3001/health || exit 1
+
+# Starta appen
+CMD ["node", "server.js"]

@@ -1,0 +1,15 @@
+FROM node:18-alpine
+
+WORKDIR /app
+
+# Kopiera package files
+COPY frontend/package*.json ./
+
+# Installera dependencies
+RUN npm install
+
+# Exponera port
+EXPOSE 5173
+
+# Starta dev server
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

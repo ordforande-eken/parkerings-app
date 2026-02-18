@@ -1,0 +1,15 @@
+FROM node:18-alpine
+
+WORKDIR /app
+
+# Kopiera package files
+COPY backend/package*.json ./
+
+# Installera alla dependencies (inklusive dev)
+RUN npm install
+
+# Exponera port
+EXPOSE 3001
+
+# Starta med watch mode
+CMD ["npm", "run", "dev"]
