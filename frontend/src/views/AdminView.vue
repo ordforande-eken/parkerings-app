@@ -128,14 +128,22 @@
                   >
                     Frigör
                   </button>
-                  <button
-                    v-else
-                    @click="goToRentOut(spot)"
-                    class="btn-small btn-primary"
-                    :disabled="isSpotGreyedOut(spot)"
-                  >
-                    Hyr ut
-                  </button>
+                  <template v-else>
+                    <button
+                      @click="openAssignModal(spot)"
+                      class="btn-small btn-primary"
+                      :disabled="isSpotGreyedOut(spot)"
+                    >
+                      Tilldela
+                    </button>
+                    <button
+                      @click="goToRentOut(spot)"
+                      class="btn-small btn-secondary"
+                      :disabled="isSpotGreyedOut(spot)"
+                    >
+                      Hyr ut
+                    </button>
+                  </template>
                 </td>
               </tr>
             </tbody>
@@ -390,6 +398,38 @@
         </div>
       </div>
 
+      <!-- Tilldela hyresgäst modal -->
+      <div v-if="showAssignModal" class="modal" @click.self="closeAssignModal">
+        <div class="modal-content">
+          <h2>Tilldela hyresgäst till plats {{ assigningSpot?.spot_number }}</h2>
+          <div class="form-group">
+            <label>Sök användare</label>
+            <input
+              v-model="assignSearch"
+              type="text"
+              placeholder="Sök på namn, telefon eller e-post..."
+              class="assign-search-input"
+            />
+          </div>
+          <div class="assign-user-list">
+            <div
+              v-for="user in assignFilteredUsers"
+              :key="user.id"
+              @click="assignSelectedUserId = user.id"
+              :class="['assign-user-item', { selected: assignSelectedUserId === user.id }]"
+            >
+              <div class="assign-user-name">{{ user.display_name || '-' }}</div>
+              <div class="assign-user-details">{{ formatPhone(user.phone) }} {{ user.email && user.email !== '-' ? '· ' + user.email : '' }}</div>
+            </div>
+            <p v-if="assignFilteredUsers.length === 0" class="empty-message">Inga användare matchar sökningen</p>
+          </div>
+          <div class="modal-actions">
+            <button @click="assignSpot" class="btn-primary" :disabled="!assignSelectedUserId">Tilldela</button>
+            <button @click="closeAssignModal" class="btn-secondary">Avbryt</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Redigera köplats modal -->
       <div v-if="showEditQueueModal" class="modal" @click.self="showEditQueueModal = false">
         <div class="modal-content">
@@ -612,6 +652,50 @@ const addUser = async () => {
     fetchUsers()
   } catch (error) {
     alert(error.response?.data?.error || 'Kunde inte lägga till användare')
+  }
+}
+
+// Tilldela hyresgäst
+const showAssignModal = ref(false)
+const assigningSpot = ref(null)
+const assignSearch = ref('')
+const assignSelectedUserId = ref(null)
+
+const assignFilteredUsers = computed(() => {
+  if (!assignSearch.value) return users.value
+  const term = assignSearch.value.toLowerCase()
+  return users.value.filter(u =>
+    (u.display_name && u.display_name.toLowerCase().includes(term)) ||
+    (u.phone && u.phone.toString().includes(term)) ||
+    (u.phone && formatPhone(u.phone).includes(term)) ||
+    (u.email && u.email.toLowerCase().includes(term))
+  )
+})
+
+const openAssignModal = (spot) => {
+  assigningSpot.value = spot
+  assignSearch.value = ''
+  assignSelectedUserId.value = null
+  showAssignModal.value = true
+}
+
+const closeAssignModal = () => {
+  showAssignModal.value = false
+  assigningSpot.value = null
+  assignSelectedUserId.value = null
+}
+
+const assignSpot = async () => {
+  if (!assigningSpot.value || !assignSelectedUserId.value) return
+  try {
+    await api.post(`/parking/spots/${assigningSpot.value.id}/assign`, {
+      userId: assignSelectedUserId.value
+    })
+    closeAssignModal()
+    fetchSpots()
+    fetchUsers()
+  } catch (error) {
+    alert(error.response?.data?.error || 'Kunde inte tilldela parkeringsplats')
   }
 }
 
@@ -1167,6 +1251,58 @@ const handleLogout = () => {
 .modal-actions {
   display: flex;
   gap: 10px;
+}
+
+.assign-search-input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.assign-search-input:focus {
+  outline: none;
+  border-color: #4CAF50;
+}
+
+.assign-user-list {
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  margin-bottom: 20px;
+}
+
+.assign-user-item {
+  padding: 12px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid #eee;
+  transition: background 0.15s;
+}
+
+.assign-user-item:last-child {
+  border-bottom: none;
+}
+
+.assign-user-item:hover {
+  background: #f0f7f0;
+}
+
+.assign-user-item.selected {
+  background: #e8f5e9;
+  border-left: 3px solid #4CAF50;
+}
+
+.assign-user-name {
+  font-weight: 600;
+  color: #333;
+}
+
+.assign-user-details {
+  font-size: 13px;
+  color: #666;
+  margin-top: 2px;
 }
 
 @media (max-width: 768px) {
