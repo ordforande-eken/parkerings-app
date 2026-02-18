@@ -584,7 +584,7 @@ router.post('/send-manual-offer', requireAdmin, async (req, res) => {
     });
   } catch (error) {
     console.error('Error sending manual offer:', error);
-    res.status(500).json({ error: 'Kunde inte skicka erbjudande' });
+    res.status(500).json({ error: 'Kunde inte skicka erbjudande: ' + (error.message || 'Okänt fel') });
   }
 });
 
@@ -702,7 +702,7 @@ router.post('/manual-offer-response', requireAdmin, async (req, res) => {
 
   } catch (error) {
     console.error('Error handling manual offer response:', error);
-    res.status(500).json({ error: 'Kunde inte hantera erbjudandesvar' });
+    res.status(500).json({ error: 'Kunde inte hantera erbjudandesvar: ' + (error.message || 'Okänt fel') });
   }
 });
 
