@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS queue (
   offer_responded_at TIMESTAMP NULL,
   offered_spot_id INT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
-  FOREIGN KEY (offered_spot_id) REFERENCES parking_spots(id) ON DELETE SET NULL,
   INDEX idx_phone (phone),
   INDEX idx_queue_type_status (queue_type, status),
   INDEX idx_offer_expires (offer_expires_at),
