@@ -3,6 +3,13 @@ node_modules/
 frontend/node_modules/
 backend/node_modules/
 
+# Lock files (lokala)
+package-lock.json
+
+# Lokala config-filer
+frontend/vite.config.js
+frontend/package.json
+
 # Environment variables
 .env
 .env.local

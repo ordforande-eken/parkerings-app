@@ -1,11 +1,11 @@
 -- Seed data: Skapa 52 parkeringsplatser
--- Platser 1-41: Motorvärmare
--- Platser 42-52: Carport (11 st)
+-- Platser 1-42: Motorvärmare
+-- Platser 43-52: Carport (10 st)
 
 -- Rensa befintliga platser (om de finns)
 DELETE FROM parking_spots;
 
--- Skapa 41 motorvärmare-platser (1-41)
+-- Skapa 42 motorvärmare-platser (1-42)
 INSERT INTO parking_spots (spot_number, type, status) VALUES
 (1, 'motorvarmare', 'available'),
 (2, 'motorvarmare', 'available'),
@@ -47,11 +47,11 @@ INSERT INTO parking_spots (spot_number, type, status) VALUES
 (38, 'motorvarmare', 'available'),
 (39, 'motorvarmare', 'available'),
 (40, 'motorvarmare', 'available'),
-(41, 'motorvarmare', 'available');
+(41, 'motorvarmare', 'available'),
+(42, 'motorvarmare', 'available');
 
--- Skapa 11 carport-platser (42-52)
+-- Skapa 10 carport-platser (43-52)
 INSERT INTO parking_spots (spot_number, type, status) VALUES
-(42, 'carport', 'available'),
 (43, 'carport', 'available'),
 (44, 'carport', 'available'),
 (45, 'carport', 'available'),

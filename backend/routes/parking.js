@@ -112,6 +112,23 @@ router.post('/spots/:id/assign', requireAdmin, async (req, res) => {
     // Logga ändring
     await logAudit(req.user.id, 'assign_parking_spot', 'parking', spotId, oldValues, newValues, req);
 
+    // Ta bort användaren från kön om de står i kö för samma typ
+    const [removedEntries] = await pool.execute(
+      `UPDATE queue SET status = 'completed', offer_responded_at = NOW()
+       WHERE phone = ? AND queue_type = ? AND status = 'active'`,
+      [user.phone.toString(), spot.p_type]
+    );
+
+    if (removedEntries.affectedRows > 0) {
+      console.log(`✅ Tog bort ${removedEntries.affectedRows} köpost(er) för ${user.phone} (${spot.p_type}) efter manuell tilldelning`);
+      await logAudit(req.user.id, 'remove_from_queue_after_assign', 'queue', null, null, {
+        phone: user.phone.toString(),
+        queue_type: spot.p_type,
+        removed_count: removedEntries.affectedRows,
+        spot_id: spotId
+      }, req);
+    }
+
     res.json({ success: true, message: 'Parkeringsplats tilldelad' });
   } catch (error) {
     console.error('Error assigning parking spot:', error);

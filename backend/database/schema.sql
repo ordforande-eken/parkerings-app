@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS admins (
   UNIQUE KEY unique_user_admin (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Parkeringsplatser (52 totalt: 10 carport, 42 vanliga)
+-- Parkeringsplatser (52 totalt: 10 carport (43-52), 42 motorvärmare (1-42))
 CREATE TABLE IF NOT EXISTS parking_spots (
   id INT AUTO_INCREMENT PRIMARY KEY,
   spot_number INT UNIQUE NOT NULL,
