@@ -122,7 +122,7 @@ Styrelsen Eken Alnö`
 /**
  * Skicka e-post om att parkeringsplats sägts upp
  */
-export async function sendParkingReleasedEmail(spotNumber, renterName) {
+export async function sendParkingReleasedEmail(spotNumber, renterName, phone) {
   if (!process.env.EMAIL_ENABLED || process.env.EMAIL_ENABLED !== 'true') {
     console.log('📧 E-post inaktiverad - skulle skicka: Uppsägning av parkeringsplats');
     return;
@@ -134,19 +134,30 @@ export async function sendParkingReleasedEmail(spotNumber, renterName) {
     return;
   }
 
-  const today = new Date().toLocaleDateString('sv-SE');
   const name = renterName || 'Okänt namn';
+  const formattedPhone = phone ? (phone.startsWith('46') ? '0' + phone.substring(2) : phone) : '-';
+
+  // Slutdatum = sista dagen i innevarande månad
+  const now = new Date();
+  const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const slutdatum = lastDayOfMonth.toLocaleDateString('sv-SE');
 
   try {
     const mailOptions = {
       from: process.env.EMAIL_FROM || 'noreply@eken-alno.se',
       to: NOTIFICATION_EMAIL,
-      subject: 'Uppsägning av parkeringsplats',
+      subject: 'Uppsägning plats',
       text: `Hej HSB!
+Uppsägning av parkeringsplats.
 
-Härmed säger jag, ${name} upp min parkeringsplats ${spotNumber}, i och med ${today}.
+Namn: ${name}
+Telefon: ${formattedPhone}
+Parkeringsplats: ${spotNumber}
 
-mvh, ${name}`
+Slutdatum: ${slutdatum}
+
+Med vänlig hälsning,
+Styrelsen Eken-Alnö`
     };
 
     const info = await transport.sendMail(mailOptions);

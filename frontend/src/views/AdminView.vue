@@ -126,7 +126,7 @@
                     @click="releaseSpot(spot.id)"
                     class="btn-small btn-danger"
                   >
-                    Frigör
+                    Säg upp
                   </button>
                   <template v-else>
                     <button
@@ -840,7 +840,12 @@ const getParkingOrQueue = (user) => {
 }
 
 const releaseSpot = async (spotId) => {
-  if (!confirm('Är du säker på att du vill frigöra denna plats?')) return
+  const confirmed = confirm(
+    'Är du säker på att du vill säga upp denna parkeringsplats?\n\n' +
+    'OBS: Denna åtgärd är ej ångerbar.\n' +
+    'Ett uppsägningsmail skickas till HSB.'
+  )
+  if (!confirmed) return
 
   try {
     await api.post(`/parking/spots/${spotId}/release`)

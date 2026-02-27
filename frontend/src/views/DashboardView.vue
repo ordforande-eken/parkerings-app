@@ -29,11 +29,26 @@
         <!-- Min parkeringsplats -->
         <div class="card" v-if="myParkingSpot">
           <h2>Min parkeringsplats</h2>
-          <div class="my-parking-display">
-            <div class="parking-number">{{ myParkingSpot.spot_number }}</div>
-            <div class="parking-type">{{ myParkingSpot.type }}</div>
+          <div class="spot-row">
+            <div class="spot-number-ring">
+              <span class="spot-number">{{ myParkingSpot.spot_number }}</span>
+            </div>
+            <div class="spot-meta">
+              <span class="spot-type-label">
+                <svg v-if="myParkingSpot.type === 'Motorvärmare'" class="spot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2v4M6.34 6.34l2.83 2.83M2 12h4M4.93 19.07l2.83-2.83M12 18v4M17.66 17.66l2.83 2.83M18 12h4M17.66 6.34l-2.83 2.83"/>
+                  <circle cx="12" cy="12" r="4"/>
+                </svg>
+                <svg v-else class="spot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 21V8l9-5 9 5v13"/>
+                  <path d="M3 21h18"/>
+                </svg>
+                {{ myParkingSpot.type }}
+              </span>
+              <span class="spot-status">Aktiv</span>
+            </div>
           </div>
-          <button @click="handleReleaseSpot" class="btn-danger" :disabled="releasing">
+          <button @click="handleReleaseSpot" class="btn-danger btn-release" :disabled="releasing">
             {{ releasing ? 'Frigör...' : 'Säg upp plats' }}
           </button>
         </div>
@@ -158,7 +173,13 @@ const goToAdmin = () => {
 }
 
 const handleReleaseSpot = async () => {
-  if (!confirm('Är du säker på att du vill säga upp din parkeringsplats?')) return
+  const confirmed = confirm(
+    'Är du säker på att du vill säga upp din parkeringsplats?\n\n' +
+    'OBS: Denna åtgärd är ej ångerbar.\n' +
+    'Du kommer att förlora din plats och måste ställa dig i kö igen.'
+  )
+
+  if (!confirmed) return
 
   releasing.value = true
   try {
@@ -331,23 +352,61 @@ const handleDeleteAccount = async () => {
   margin: 8px 0;
 }
 
-.my-parking-display {
-  text-align: center;
-  padding: 30px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border-radius: 12px;
-  color: white;
+.spot-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 20px;
   margin-bottom: 20px;
 }
 
-.parking-number {
-  font-size: 4rem;
-  font-weight: bold;
+.spot-number-ring {
+  flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: #f0f4ff;
+  border: 3px solid #6366f1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.parking-type {
-  font-size: 1.2rem;
-  opacity: 0.9;
+.spot-number {
+  font-size: 2rem;
+  font-weight: 700;
+  color: #4338ca;
+}
+
+.spot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spot-type-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.4rem;
+  font-weight: 500;
+  color: #333;
+}
+
+.spot-icon {
+  width: 20px;
+  height: 20px;
+  color: #f59e0b;
+}
+
+.spot-status {
+  font-size: 0.9rem;
+  color: #2e7d32;
+  font-weight: 500;
+}
+
+.btn-release {
+  margin-top: 4px;
 }
 
 .no-parking-message {
@@ -442,8 +501,13 @@ const handleDeleteAccount = async () => {
     gap: 10px;
   }
 
-  .parking-number {
-    font-size: 3rem;
+  .spot-number-ring {
+    width: 64px;
+    height: 64px;
+  }
+
+  .spot-number {
+    font-size: 1.8rem;
   }
 }
 </style>

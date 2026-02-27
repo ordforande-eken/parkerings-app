@@ -178,7 +178,7 @@ router.post('/spots/:id/release', requireAuth, async (req, res) => {
     await logAudit(req.user.id, 'release_parking_spot', 'parking', spotId, oldValues, newValues, req);
 
     // Skicka e-post till info.sodranorrland@hsb.se
-    await sendParkingReleasedEmail(spot.spot_number, renterName);
+    await sendParkingReleasedEmail(spot.spot_number, renterName, spot.phone);
 
     // Automatisk inbjudan avstängd - hanteras manuellt via admin-vy
     // try {

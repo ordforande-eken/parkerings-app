@@ -31,6 +31,7 @@ import smsWebhookRoutes from './routes/sms-webhook.js';
 // Services
 import { cleanupExpiredOTPs } from './services/otp.js';
 import { processExpiredOffers } from './services/offer.js';
+import pool from './config/database.js';
 
 dotenv.config();
 
@@ -126,6 +127,40 @@ setInterval(() => {
 setTimeout(() => {
   processExpiredOffers().catch(console.error);
 }, 5000);
+
+// Dev-only: skapa testanvändare och testplats (körs ALDRIG i produktion)
+if (isDevelopment) {
+  setTimeout(async () => {
+    try {
+      const [existingUser] = await pool.execute(
+        `SELECT id FROM users WHERE phone = '46791047610'`
+      );
+      if (existingUser.length === 0) {
+        await pool.execute(
+          `INSERT INTO users (phone, email, display_name, is_superuser, approved, approved_at) VALUES ('46791047610', 'test@test.se', 'Test Testsson', FALSE, TRUE, NOW())`
+        );
+        console.log('🧪 Dev: Skapade testanvändare Test Testsson (0791047610)');
+      }
+
+      const [existingSpot] = await pool.execute(
+        `SELECT id, phone FROM parking WHERE spot_number = 99`
+      );
+      if (existingSpot.length === 0) {
+        await pool.execute(
+          `INSERT INTO parking (spot_number, p_type, phone, created_at, updated_at) VALUES (99, 'Motorvärmare', '46791047610', NOW(), NOW())`
+        );
+        console.log('🧪 Dev: Skapade testplats 99 (tilldelad Test Testsson)');
+      } else if (existingSpot[0].phone !== '46791047610') {
+        await pool.execute(
+          `UPDATE parking SET phone = '46791047610' WHERE spot_number = 99`
+        );
+        console.log('🧪 Dev: Uppdaterade testplats 99 (tilldelad Test Testsson)');
+      }
+    } catch (error) {
+      console.error('🧪 Dev: Kunde inte skapa testdata:', error.message);
+    }
+  }, 3000);
+}
 
 // Error handling
 app.use((err, req, res, next) => {
