@@ -101,10 +101,10 @@ export async function sendOfferAcceptedEmail(spotNumber, renterName, startDate) 
     const mailOptions = {
       from: process.env.EMAIL_FROM || 'noreply@eken-alno.se',
       to: NOTIFICATION_EMAIL,
-      subject: `P-plats ${spotNumber} Eken Alnö`,
+      subject: 'Ny parkeringsuthyrning - registreringsuppgifter',
       text: `Plats ${spotNumber}
 Namn: ${renterName || 'Okänt namn'}
-Från: ${formattedDate}
+Första kontraktsdag: ${new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).toLocaleDateString('sv-SE')}
 
 mvh
 Styrelsen Eken Alnö`
@@ -186,8 +186,6 @@ export async function sendNewRegistrationEmail(displayName, phone, email) {
 Namn: ${displayName}
 Telefon: ${formattedPhone}
 E-post: ${email || 'Ej angivet'}
-
-Logga in på admin-panelen för att godkänna eller avvisa registreringen.
 
 mvh
 Eken Parkering`

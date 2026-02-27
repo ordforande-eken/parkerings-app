@@ -186,7 +186,7 @@
                     <span class="offer-sent-text">Erbjudande skickat</span>
                   </template>
                   <template v-else>
-                    <button @click="rentOutToQueueEntry(entry, 'Carport')" class="btn-small btn-primary">Hyr ut</button>
+                    <button @click="rentOutToQueueEntry(entry, 'Carport')" class="btn-small btn-primary">Hyr ut{{ nextAvailableSpotNumber('Carport') ? ` (plats ${nextAvailableSpotNumber('Carport')})` : '' }}</button>
                     <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
                     <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
                   </template>
@@ -229,7 +229,7 @@
                     <span class="offer-sent-text">Erbjudande skickat</span>
                   </template>
                   <template v-else>
-                    <button @click="rentOutToQueueEntry(entry, 'Motorvärmare')" class="btn-small btn-primary">Hyr ut</button>
+                    <button @click="rentOutToQueueEntry(entry, 'Motorvärmare')" class="btn-small btn-primary">Hyr ut{{ nextAvailableSpotNumber('Motorvärmare') ? ` (plats ${nextAvailableSpotNumber('Motorvärmare')})` : '' }}</button>
                     <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
                     <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
                   </template>
@@ -849,6 +849,16 @@ const releaseSpot = async (spotId) => {
   } catch (error) {
     alert(error.response?.data?.error || 'Kunde inte frigöra plats')
   }
+}
+
+const nextAvailableSpotNumber = (queueType) => {
+  const spotType = queueType === 'Carport' ? 'Carport' : 'Motorvärmare'
+  const availableSpot = spots.value.find(s =>
+    s.status === 'available' &&
+    (s.type === spotType || s.type === queueType) &&
+    !isSpotGreyedOut(s)
+  )
+  return availableSpot ? availableSpot.spot_number : null
 }
 
 const goToRentOut = (spot) => {

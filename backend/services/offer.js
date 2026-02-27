@@ -65,6 +65,15 @@ export async function sendOfferToSpecificPerson(queueEntry, spotNumber, spotType
     templateText = templates.length > 0 ? templates[0].template_text : getDefaultTemplate();
   }
 
+  // Hämta alla lediga platser av samma typ
+  const [freeSpots] = await pool.execute(
+    `SELECT spot_number FROM parking
+     WHERE p_type = ? AND (phone = 'Ledig' OR phone IS NULL)
+     ORDER BY spot_number ASC`,
+    [spotType]
+  );
+  const freeSpotsList = freeSpots.map(s => s.spot_number).join(', ');
+
   // Ersätt mallvariabler
   const typeText = spotType === 'Carport' ? 'carport' : 'motorvärmarplats';
   const message = templateText
@@ -72,7 +81,8 @@ export async function sendOfferToSpecificPerson(queueEntry, spotNumber, spotType
     .replace(/\[PLATS\]/g, spotNumber.toString())
     .replace(/\[TYP\]/g, typeText)
     .replace(/\[KOD\]/g, offerCode)
-    .replace(/\[DATUM\]/g, expiryDateStr);
+    .replace(/\[DATUM\]/g, expiryDateStr)
+    .replace(/\[PLIST\]/g, freeSpotsList);
 
   // Uppdatera köposten med erbjudande
   await pool.execute(

@@ -54,7 +54,7 @@
         <div class="card template-card">
           <h2>Meddelandemall</h2>
           <p class="template-help">
-            Använd platshållare: <code>[NAMN]</code>, <code>[PLATS]</code>, <code>[TYP]</code>, <code>[KOD]</code>, <code>[DATUM]</code>
+            Använd platshållare: <code>[NAMN]</code>, <code>[PLATS]</code>, <code>[TYP]</code>, <code>[KOD]</code>, <code>[DATUM]</code>, <code>[PLIST]</code> (lediga platser)
           </p>
 
           <textarea
