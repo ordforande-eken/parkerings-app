@@ -199,24 +199,45 @@ export async function handleOfferResponse(phone, messageText) {
 
   console.log(`🔍 Behandlar SMS-svar: phone=${phone}, normalized=${normalizedPhone}, message=${messageText}`);
 
-  // Parsa meddelandet - förväntar "JA XXXXXX" eller "NEJ XXXXXX"
-  const parts = messageText.trim().toUpperCase().split(/\s+/);
+  const trimmed = messageText.trim();
+  const upper = trimmed.toUpperCase();
 
-  if (parts.length < 2) {
-    console.log(`❌ Ogiltigt format: färre än 2 delar`);
+  let response = null;
+  let code = null;
+  let chosenSpotNumber = null;
+
+  // Försök parsa nytt format: "Ja, p-plats NUMBER, CODE"
+  const jaMatch = trimmed.match(/^ja[,\s]+p-plats\s+(\d+)[,\s]+([A-Za-z0-9]+)$/i);
+  if (jaMatch) {
+    response = 'JA';
+    chosenSpotNumber = jaMatch[1];
+    code = jaMatch[2].toUpperCase();
+  }
+
+  // Försök parsa "NEJ CODE"
+  if (!response) {
+    const nejMatch = upper.match(/^NEJ\s+([A-Z0-9]+)$/);
+    if (nejMatch) {
+      response = 'NEJ';
+      code = nejMatch[1];
+    }
+  }
+
+  // Fallback: gammalt format "JA CODE"
+  if (!response) {
+    const jaOldMatch = upper.match(/^JA\s+([A-Z0-9]+)$/);
+    if (jaOldMatch) {
+      response = 'JA';
+      code = jaOldMatch[1];
+    }
+  }
+
+  if (!response || !code) {
+    console.log(`❌ Ogiltigt format: kunde inte parsa meddelandet`);
     return { success: false, message: 'Ogiltigt format', action: 'ignored' };
   }
 
-  const response = parts[0];
-  const code = parts[1];
-
-  console.log(`📝 Parsad: response=${response}, code=${code}`);
-
-  // Endast JA eller NEJ accepteras
-  if (response !== 'JA' && response !== 'NEJ') {
-    console.log(`❌ Ogiltigt svar: ${response}`);
-    return { success: false, message: 'Endast JA eller NEJ accepteras', action: 'ignored' };
-  }
+  console.log(`📝 Parsad: response=${response}, code=${code}, chosenSpotNumber=${chosenSpotNumber}`);
 
   // Hitta aktivt erbjudande med matchande kod
   const [queueEntries] = await pool.execute(
@@ -250,7 +271,7 @@ export async function handleOfferResponse(phone, messageText) {
   const queueEntry = queueEntries[0];
 
   if (response === 'JA') {
-    return await acceptOffer(queueEntry);
+    return await acceptOffer(queueEntry, chosenSpotNumber);
   } else {
     return await declineOffer(queueEntry);
   }
@@ -259,31 +280,48 @@ export async function handleOfferResponse(phone, messageText) {
 /**
  * Acceptera erbjudande
  */
-async function acceptOffer(queueEntry) {
-  // Hitta en ledig plats av rätt typ
-  const [availableSpots] = await pool.execute(
-    `SELECT * FROM parking 
-     WHERE p_type = ? AND (phone = 'Ledig' OR phone IS NULL)
-     ORDER BY spot_number ASC
-     LIMIT 1`,
-    [queueEntry.queue_type]
-  );
+async function acceptOffer(queueEntry, chosenSpotNumber = null) {
+  let spot = null;
 
-  if (availableSpots.length === 0) {
-    // Ingen plats ledig längre
-    await pool.execute(
-      `UPDATE queue SET offer_response = 'JA_NO_SPOT', offer_responded_at = NOW() WHERE id = ?`,
-      [queueEntry.id]
+  if (chosenSpotNumber) {
+    // Försök tilldela den specifika platsen som personen valde
+    const [chosenSpots] = await pool.execute(
+      `SELECT * FROM parking
+       WHERE spot_number = ? AND p_type = ? AND (phone = 'Ledig' OR phone IS NULL)
+       LIMIT 1`,
+      [chosenSpotNumber, queueEntry.queue_type]
     );
-    
-    // Skicka SMS om att platsen tyvärr är borta
-    const phone = '+' + queueEntry.phone.toString();
-    await sendSMS(phone, 'Tyvärr har platsen redan tilldelats någon annan. Du behåller din plats i kön.');
-    
-    return { success: false, message: 'Ingen plats ledig', action: 'no_spot' };
-  }
 
-  const spot = availableSpots[0];
+    if (chosenSpots.length > 0) {
+      spot = chosenSpots[0];
+    } else {
+      // Vald plats inte tillgänglig — meddela och avbryt
+      const phone = '+' + queueEntry.phone.toString();
+      await sendSMS(phone, `Plats ${chosenSpotNumber} är tyvärr inte längre ledig. Svara med ett annat platsnummer från listan, eller NEJ ${queueEntry.offer_text} för att tacka nej.`);
+      return { success: false, message: `Plats ${chosenSpotNumber} inte tillgänglig`, action: 'spot_taken' };
+    }
+  } else {
+    // Inget platsnummer valt (gammalt format) — ta första lediga
+    const [availableSpots] = await pool.execute(
+      `SELECT * FROM parking
+       WHERE p_type = ? AND (phone = 'Ledig' OR phone IS NULL)
+       ORDER BY spot_number ASC
+       LIMIT 1`,
+      [queueEntry.queue_type]
+    );
+
+    if (availableSpots.length === 0) {
+      await pool.execute(
+        `UPDATE queue SET offer_response = 'JA_NO_SPOT', offer_responded_at = NOW() WHERE id = ?`,
+        [queueEntry.id]
+      );
+      const phone = '+' + queueEntry.phone.toString();
+      await sendSMS(phone, 'Tyvärr har platsen redan tilldelats någon annan. Du behåller din plats i kön.');
+      return { success: false, message: 'Ingen plats ledig', action: 'no_spot' };
+    }
+
+    spot = availableSpots[0];
+  }
 
   // Tilldela platsen
   await pool.execute(
