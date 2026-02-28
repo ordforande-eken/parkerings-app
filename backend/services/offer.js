@@ -31,9 +31,13 @@ Mvh Parkeringsgruppen`;
  * Standardmall för parkeringserbjudande
  */
 export function getDefaultTemplate() {
-  return `Hej [NAMN]! En [TYP] (plats [PLATS]) erbjuds nu till dig.
+  return `Hej [NAMN]! En [TYP] erbjuds nu till dig.
 
-Svara JA [KOD] för att acceptera.
+Lediga platser: [PLIST]
+
+Svara på meddelandet så här:
+Ja, p-plats [NUMBER], [KOD] (Ersätt [NUMBER] med ett parkeringplatsnummer från listan ovan)
+
 Svara NEJ [KOD] för att tacka nej.
 
 Erbjudandet gäller till [DATUM].

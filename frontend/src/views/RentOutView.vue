@@ -3,22 +3,22 @@
     <div class="container">
       <header class="rent-out-header">
         <div class="header-info">
-          <h1>Hyr ut plats {{ spot?.spot_number }}</h1>
+          <h1>Hyr ut plats</h1>
           <span v-if="spot" class="spot-type-badge">{{ spot.type }}</span>
         </div>
-        <button @click="router.push('/admin')" class="btn-secondary">Tillbaka</button>
+        <button @click="router.push('/admin?tab=parking')" class="btn-secondary">Tillbaka</button>
       </header>
 
       <div v-if="loading" class="loading">Laddar...</div>
 
       <div v-else-if="!spot" class="error-message">
         <p>Kunde inte hitta parkeringsplatsen.</p>
-        <button @click="router.push('/admin')" class="btn-primary">Tillbaka till admin</button>
+        <button @click="router.push('/admin?tab=parking')" class="btn-primary">Tillbaka till admin</button>
       </div>
 
       <div v-else-if="spot.status === 'occupied'" class="error-message">
         <p>Denna plats är redan uthyrd.</p>
-        <button @click="router.push('/admin')" class="btn-primary">Tillbaka till admin</button>
+        <button @click="router.push('/admin?tab=parking')" class="btn-primary">Tillbaka till admin</button>
       </div>
 
       <div v-else class="rent-out-content">
@@ -50,28 +50,13 @@
           </div>
         </div>
 
-        <!-- Meddelandemall -->
+        <!-- Meddelandemall (förhandsgranskning) -->
         <div class="card template-card">
-          <h2>Meddelandemall</h2>
-          <p class="template-help">
-            Använd platshållare: <code>[NAMN]</code>, <code>[PLATS]</code>, <code>[TYP]</code>, <code>[KOD]</code>, <code>[DATUM]</code>, <code>[PLIST]</code> (lediga platser)
-          </p>
-
-          <textarea
-            v-model="messageTemplate"
-            class="template-textarea"
-            rows="8"
-            placeholder="Skriv meddelandemall..."
-          ></textarea>
-
-          <div class="template-actions">
-            <button @click="saveTemplate" :disabled="savingTemplate" class="btn-secondary">
-              {{ savingTemplate ? 'Sparar...' : 'Spara mall' }}
-            </button>
-            <button @click="resetTemplate" class="btn-secondary">Återställ standard</button>
+          <div class="template-header">
+            <h2>Meddelandemall</h2>
+            <button @click="router.push('/admin/edit-template')" class="btn-secondary btn-small">Redigera mall</button>
           </div>
-
-          <div v-if="templateSaved" class="success-message">Mallen sparades!</div>
+          <div class="template-preview">{{ previewText }}</div>
         </div>
 
         <!-- Skicka erbjudande -->
@@ -114,7 +99,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '../api/axios'
 
@@ -124,13 +109,11 @@ const route = useRoute()
 const loading = ref(true)
 const queueLoading = ref(false)
 const spot = ref(null)
+const allSpots = ref([])
 const queueEntries = ref([])
 const selectedEntry = ref(null)
 const messageTemplate = ref('')
-const defaultTemplate = ref('')
 
-const savingTemplate = ref(false)
-const templateSaved = ref(false)
 const sending = ref(false)
 const sendSuccess = ref(false)
 const sendError = ref('')
@@ -160,7 +143,8 @@ const fetchSpot = async () => {
   try {
     const spotId = route.params.spotId
     const res = await api.get('/parking/spots')
-    const foundSpot = res.data.spots.find(s => s.id === parseInt(spotId))
+    allSpots.value = res.data.spots || []
+    const foundSpot = allSpots.value.find(s => s.id === parseInt(spotId))
     spot.value = foundSpot || null
   } catch (error) {
     console.error('Error fetching spot:', error)
@@ -186,11 +170,37 @@ const fetchTemplate = async () => {
   try {
     const res = await api.get('/admin/message-template')
     messageTemplate.value = res.data.template?.template_text || ''
-    defaultTemplate.value = messageTemplate.value
   } catch (error) {
     console.error('Error fetching template:', error)
   }
 }
+
+const previewText = computed(() => {
+  if (!messageTemplate.value || !spot.value) return ''
+
+  const namn = selectedEntry.value?.display_name || 'Förnamn Efternamn'
+  const plats = spot.value.spot_number || '?'
+  const typ = spot.value.type || '?'
+  const kod = 'ABC123'
+
+  const exampleDate = new Date()
+  exampleDate.setDate(exampleDate.getDate() + 7)
+  const datum = exampleDate.toLocaleDateString('sv-SE')
+
+  const freeSpotNumbers = allSpots.value
+    .filter(s => s.type === spot.value.type && s.status !== 'occupied' && s.id !== spot.value.id)
+    .map(s => s.spot_number)
+  const plist = freeSpotNumbers.join(', ') || 'inga'
+
+  return messageTemplate.value
+    .replace(/\[NAMN\]/g, namn)
+    .replace(/\[PLATS\]/g, plats)
+    .replace(/\[TYP\]/g, typ)
+    .replace(/\[KOD\]/g, kod)
+    .replace(/\[DATUM\]/g, datum)
+    .replace(/\[PLIST\]/g, plist)
+    .replace(/\[NUMBER\]/g, 'X')
+})
 
 const selectEntry = (entry) => {
   if (selectedEntry.value?.id === entry.id) {
@@ -200,34 +210,6 @@ const selectEntry = (entry) => {
   }
   sendSuccess.value = false
   sendError.value = ''
-}
-
-const saveTemplate = async () => {
-  savingTemplate.value = true
-  templateSaved.value = false
-  try {
-    await api.put('/admin/message-template', {
-      template_text: messageTemplate.value
-    })
-    templateSaved.value = true
-    setTimeout(() => { templateSaved.value = false }, 3000)
-  } catch (error) {
-    console.error('Error saving template:', error)
-    alert(error.response?.data?.error || 'Kunde inte spara mallen')
-  }
-  savingTemplate.value = false
-}
-
-const resetTemplate = () => {
-  const defaultText = `Hej [NAMN]! En [TYP] (plats [PLATS]) erbjuds nu till dig.
-
-Svara JA [KOD] för att acceptera.
-Svara NEJ [KOD] för att tacka nej.
-
-Erbjudandet gäller till [DATUM].
-
-Mvh Parkeringsgruppen`
-  messageTemplate.value = defaultText
 }
 
 const sendOffer = async () => {
@@ -411,38 +393,31 @@ const formatDate = (dateStr) => {
   font-size: 12px;
 }
 
-.template-help {
-  color: #666;
-  font-size: 14px;
-  margin-bottom: 10px;
+.template-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
 }
 
-.template-help code {
-  background: #f0f0f0;
-  padding: 2px 6px;
-  border-radius: 4px;
+.template-header h2 {
+  margin-bottom: 0;
+}
+
+.btn-small {
+  padding: 6px 14px;
   font-size: 13px;
 }
 
-.template-textarea {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid #ddd;
+.template-preview {
+  background: #f8f9fa;
+  border: 1px solid #e0e0e0;
   border-radius: 8px;
-  font-family: inherit;
+  padding: 14px;
   font-size: 14px;
-  resize: vertical;
-  margin-bottom: 10px;
-}
-
-.template-textarea:focus {
-  outline: none;
-  border-color: #4CAF50;
-}
-
-.template-actions {
-  display: flex;
-  gap: 10px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: #333;
 }
 
 .select-prompt {
@@ -568,12 +543,5 @@ const formatDate = (dateStr) => {
     margin-top: 10px;
   }
 
-  .template-actions {
-    flex-direction: column;
-  }
-
-  .template-actions button {
-    width: 100%;
-  }
 }
 </style>

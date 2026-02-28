@@ -31,6 +31,12 @@ const router = createRouter({
       name: 'rent-out',
       component: () => import('../views/RentOutView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true }
+    },
+    {
+      path: '/admin/edit-template',
+      name: 'edit-template',
+      component: () => import('../views/EditTemplateView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true }
     }
   ]
 })

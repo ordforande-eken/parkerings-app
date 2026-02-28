@@ -186,7 +186,7 @@
                     <span class="offer-sent-text">Erbjudande skickat</span>
                   </template>
                   <template v-else>
-                    <button @click="rentOutToQueueEntry(entry, 'Carport')" class="btn-small btn-primary">Hyr ut{{ nextAvailableSpotNumber('Carport') ? ` (plats ${nextAvailableSpotNumber('Carport')})` : '' }}</button>
+                    <button @click="rentOutToQueueEntry(entry, 'Carport')" class="btn-small btn-primary">Hyr ut</button>
                     <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
                     <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
                   </template>
@@ -229,7 +229,7 @@
                     <span class="offer-sent-text">Erbjudande skickat</span>
                   </template>
                   <template v-else>
-                    <button @click="rentOutToQueueEntry(entry, 'Motorvärmare')" class="btn-small btn-primary">Hyr ut{{ nextAvailableSpotNumber('Motorvärmare') ? ` (plats ${nextAvailableSpotNumber('Motorvärmare')})` : '' }}</button>
+                    <button @click="rentOutToQueueEntry(entry, 'Motorvärmare')" class="btn-small btn-primary">Hyr ut</button>
                     <button v-if="authStore.isSuperuser" @click="editQueueEntry(entry)" class="btn-small btn-secondary">Redigera</button>
                     <button v-if="authStore.isSuperuser" @click="deleteQueueEntry(entry.id)" class="btn-small btn-danger">Ta bort</button>
                   </template>
@@ -461,14 +461,17 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import api from '../api/axios'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 
-const activeTab = ref('users')
+const validTabs = ['users', 'parking', 'queue', 'offers', 'audit']
+const initialTab = validTabs.includes(route.query.tab) ? route.query.tab : 'users'
+const activeTab = ref(initialTab)
 const tabs = [
   { id: 'users', label: 'Användare' },
   { id: 'parking', label: 'Parkeringsplatser' },
